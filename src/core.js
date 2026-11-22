@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.9.14";
+const WP_VERSION = "0.9.15";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -489,6 +489,10 @@ function semOptions(raw, SEM) {
 const semFor = (raw, SEM, key) => { const e = SEM.find((s) => s[0] === key); return e ? semPick(raw, e[2]) : undefined; };
 const semKeyOf = (value, SEM) => { const n = semNorm(value); return n ? (SEM.find((s) => s[2].includes(n)) || [])[0] : undefined; };
 
+// set temperature is offered in heat/cool/auto, and in dry when the room has a setpoint there
+// (target_entity rooms, or an AC that keeps reporting `temperature` in dry, e.g. ProtoART)
+const canSetTemp = (r) => r.on && (["heat", "cool", "heat_cool", "auto"].includes(r.mode) || (r.mode === "dry" && r.target != null));
+
 function vaneSvg(key, horizontal) {
   if (key === "swing") return `<svg viewBox="0 0 32 32" class="vsvg"><path d="M6 10 Q16 4 26 10 M6 22 Q16 28 26 22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M23 6 l3 4 -4 1 M9 26 l-3 -4 4 -1" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   if (key === "auto") return `<svg viewBox="0 0 32 32" class="vsvg"><text x="16" y="21" text-anchor="middle" font-size="13" font-weight="700" fill="currentColor">A</text><circle cx="16" cy="16" r="12" fill="none" stroke="currentColor" stroke-width="2"/></svg>`;
@@ -808,7 +812,7 @@ class WpClimate extends HTMLElement {
     if (!r.on) return "Off";
     const m = MODES[r.mode]?.label || r.mode;
     if (r.mode === "fan_only") return "Fan only";
-    if (r.mode === "dry") return "Drying";
+    if (r.mode === "dry") return r.target != null ? `Drying to ${fmtT(r.target, r.step)}°` : "Drying";
     const act = r.action && ACTION[r.action] && r.action !== r.mode ? ACTION[r.action] : null;
     const verb = r.mode === "heat" ? "Heating to" : r.mode === "cool" ? "Cooling to" : `${m} ·`;
     return act === "Idle" ? `Holding ${fmtT(r.target, r.step)}°` : `${verb} ${fmtT(r.target, r.step)}°`;
@@ -816,7 +820,7 @@ class WpClimate extends HTMLElement {
   _roomHtml(r) {
     const m = r.on ? MODES[r.mode]?.c || "auto" : "off";
     const tmr = this._timer(this._taskId(r.i));
-    const canTemp = r.on && ["heat", "cool", "heat_cool", "auto"].includes(r.mode);
+    const canTemp = canSetTemp(r);
     const img = r.cfg.image;
     const style = img ? (r.cfg.image_style || this._config.image_style || "fade") : "";
     const bg = img ? `<div class="rbg" style="background-image:url('${$esc(img)}');background-position:${$esc(r.cfg.image_position || "center 35%")}"></div>` : "";
@@ -885,7 +889,7 @@ class WpClimate extends HTMLElement {
               <circle cx="150" cy="150" r="${R}" class="val" stroke-dasharray="${C * arc * pct} ${C}" transform="rotate(135 150 150)"/>
             </svg>
             <div class="dc">
-              ${anyOn && mode !== "fan_only" && mode !== "dry" ? `<b>${fmtT(target, step)}<i>°</i></b><span>${all ? "set all to" : this._statusText(r0)}</span>` : `<b class="offt">${anyOn ? MODES[mode]?.label || "Mixed" : "Off"}</b><span>${anyOn ? "no set temperature" : "tap power to start"}</span>`}
+              ${anyOn && (all ? mode !== "fan_only" && mode !== "dry" : canSetTemp(r0)) ? `<b>${fmtT(target, step)}<i>°</i></b><span>${all ? "set all to" : this._statusText(r0)}</span>` : `<b class="offt">${anyOn ? MODES[mode]?.label || "Mixed" : "Off"}</b><span>${anyOn ? "no set temperature" : "tap power to start"}</span>`}
             </div>
             <button class="round lg dm" data-act="${all ? "allminus" : "minus"}" data-i="${r0.i}" ${anyOn ? "" : "disabled"}>${icon("mdi:minus")}</button>
             <button class="round lg dp" data-act="${all ? "allplus" : "plus"}" data-i="${r0.i}" ${anyOn ? "" : "disabled"}>${icon("mdi:plus")}</button>
