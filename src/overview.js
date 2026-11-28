@@ -267,7 +267,7 @@ const TV_ACTIVE = ["playing", "paused", "on", "idle", "buffering"];
 class WpSide extends WpBase {
   _ids() {
     const c = this._config;
-    return [...(c.rooms || []).flatMap((r) => [r.climate, r.temperature, r.target_entity]), ...(c.hot_water ? Object.values(c.hot_water) : []), ...(c.people || []).map((p) => p.entity), c.tv?.media_player, c.theme_entity];
+    return [...(c.rooms || []).flatMap((r) => [r.climate, r.temperature, r.humidity, r.target_entity]), c.house_temperature, c.house_humidity, ...(c.hot_water ? Object.values(c.hot_water) : []), ...(c.people || []).map((p) => p.entity), c.tv?.media_player, c.theme_entity];
   }
   _render() {
     const h = this._hass, c = this._config;
@@ -348,10 +348,14 @@ class WpSide extends WpBase {
     const h = this._hass, c = this._config;
     const rooms = (c.rooms || []).map((r) => {
       const s = h.states[r.climate]; const on = s && !["off", "unavailable", "unknown"].includes(s.state);
-      return { r, s, on, mode: s?.state, cur: (r.temperature && num(h.states[r.temperature]?.state)) ?? num(s?.attributes.current_temperature), target: r.target_entity ? num(h.states[r.target_entity]?.state) : num(s?.attributes.temperature) };
+      return { r, s, on, mode: s?.state, cur: (r.temperature && num(h.states[r.temperature]?.state)) ?? num(s?.attributes.current_temperature),
+        hum: (r.humidity && num(h.states[r.humidity]?.state)) ?? num(s?.attributes.current_humidity),
+        target: r.target_entity ? num(h.states[r.target_entity]?.state) : num(s?.attributes.temperature) };
     });
     const temps = rooms.map((x) => x.cur).filter((v) => v != null);
-    const avg = temps.length ? temps.reduce((a, v) => a + v, 0) / temps.length : null;
+    // house_temperature / house_humidity: one sensor stands for the house; without it, the average of the rooms
+    const houseT = (c.house_temperature && num(h.states[c.house_temperature]?.state)) ?? (temps.length ? temps.reduce((a, v) => a + v, 0) / temps.length : null);
+    const houseH = c.house_humidity ? num(h.states[c.house_humidity]?.state) : null;
     const onR = rooms.filter((x) => x.on);
     const modes = [...new Set(onR.map((x) => x.mode))];
     const sum = onR.length ? `${onR.length} room${onR.length > 1 ? "s" : ""} ${modes.length === 1 ? ({ heat: "heating", cool: "cooling", dry: "drying", fan_only: "on fan" }[modes[0]] || "on") : "on"}` : "All rooms off";
@@ -361,10 +365,10 @@ class WpSide extends WpBase {
       <header><div class="ttl">${icon("lu:thermometer")}<h2>${$esc(c.climate_title || "Climate & Heat Pumps")}</h2></div>${icon("mdi:chevron-right", "chev")}</header>
       ${c.heat_pump_image ? `<div class="hp ${c.heat_pump_style === "photo" ? "photo" : ""}" style="${c.heat_pump_height ? `height:${+c.heat_pump_height}px;` : ""}${c.heat_pump_aspect ? `--hp-ar:${+c.heat_pump_aspect};` : ""}"><img src="${$esc(c.heat_pump_image)}" alt=""></div>` : ""}
       <div class="cl-top">
-        <div class="ct">${icon("lu:thermometer", "cti h")}<div><h4>House Temperature</h4><b>${fmt1(avg)}<i> °C</i></b><small>${sum}</small></div></div>
+        <div class="ct">${icon("lu:thermometer", "cti h")}<div><h4>House Temperature</h4><b>${fmt1(houseT)}<i> °C</i>${houseH != null ? `<span class="hhum">${icon("mdi:water-percent")}${Math.round(houseH)}%</span>` : ""}</b><small>${sum}</small></div></div>
         ${c.hot_water ? `<div class="ct hw ${hwOn ? "run" : ""}">${icon("lu:droplet", "cti w")}<div><h4>Hot Water Temperature</h4><b>${hwT == null ? "–" : Math.round(hwT)}<i> °C</i></b><small>${hwOn ? `Heating${hwP > 20 ? ` · ${(hwP / 1000).toFixed(1)} kW` : ""}` : "Idle"}</small></div></div>` : ""}
       </div>
-      <div class="rlist">${rooms.map((x) => { const m = x.on ? MODES[x.mode]?.c || "auto" : "off"; return `<div class="rrow m-${m}"><i class="dot"></i><span class="rn">${$esc(x.r.name)}</span><span class="rt">${fmt1(x.cur)}°</span><span class="rs">${x.on ? `${MODES[x.mode]?.label || x.mode}${x.target != null && ["heat", "cool", "heat_cool", "auto"].includes(x.mode) ? ` ${x.target}°` : ""}` : "Off"}</span></div>`; }).join("")}</div>
+      <div class="rlist">${rooms.map((x) => { const m = x.on ? MODES[x.mode]?.c || "auto" : "off"; return `<div class="rrow m-${m}"><i class="dot"></i><span class="rn">${$esc(x.r.name)}</span><span class="rt">${fmt1(x.cur)}°</span><span class="rh">${x.hum != null ? `${icon("mdi:water-percent")}${Math.round(x.hum)}%` : ""}</span><span class="rs">${x.on ? `${MODES[x.mode]?.label || x.mode}${x.target != null && (["heat", "cool", "heat_cool", "auto"].includes(x.mode) || (x.mode === "dry" && x.r.target_entity)) ? ` ${x.target}°` : ""}` : "Off"}</span></div>`; }).join("")}</div>
     </section>`;
   }
   _peopleHtml() {
@@ -458,8 +462,8 @@ const WP_SIDE_CSS = `
   .hw .mini ha-icon { color: #38bdf8; } .ct b { display:block; font-size: 32px; font-weight: 800; line-height: 1.15; white-space: nowrap; } .ct b i { font-style: normal; font-size: 22px; font-weight: 700; }
   .ct small { display:block; color: var(--wp-muted); font-size: 14px; font-weight: 600; } .hw.run small { color: #38bdf8; font-weight: 600; }
   .rlist { display:flex; flex-direction:column; gap: 2px; flex: 1; justify-content: space-evenly; }
-  .rrow { display:grid; grid-template-columns: 14px 1fr auto auto; align-items:center; gap: 10px; padding: 7px 4px; font-size: 18px; border-bottom: 1px solid var(--wp-border); } .rrow:last-child { border-bottom: 0; }
-  .rrow .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mc); } .rn { font-weight: 600; } .rt { font-weight: 700; } .rs { color: var(--mc); font-weight: 600; min-width: 80px; text-align: right; font-size: 16px; } .m-off .rs { color: var(--wp-muted); }
+  .rrow { display:grid; grid-template-columns: 14px 1fr auto auto auto; align-items:center; gap: 10px; padding: 7px 4px; font-size: 18px; border-bottom: 1px solid var(--wp-border); } .rrow:last-child { border-bottom: 0; }
+  .rrow .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mc); } .rn { font-weight: 600; } .rt { font-weight: 700; } .rh { display:inline-flex; align-items:center; gap: 1px; color: var(--wp-muted); font-weight: 600; font-size: 15px; min-width: 52px; } .rh ha-icon { --mdc-icon-size: 16px; color: #38bdf8; } .hhum { display:inline-flex; align-items:center; gap: 2px; margin-left: 10px; font-size: 19px; font-weight: 700; color: var(--wp-muted); vertical-align: middle; } .hhum ha-icon { --mdc-icon-size: 20px; color: #38bdf8; } .rs { color: var(--mc); font-weight: 600; min-width: 80px; text-align: right; font-size: 16px; } .m-off .rs { color: var(--wp-muted); }
   .people { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: var(--wp-gap); }
   .person { all: unset; box-sizing:border-box; min-width: 0; cursor:pointer; display:flex; align-items:center; gap: 11px; padding: 12px 14px; position: relative; background: var(--wp-card); border:1px solid var(--wp-border); border-radius: var(--wp-radius); box-shadow: var(--wp-shadow); }
   .av { position: relative; width: 48px; height: 48px; flex:none; border-radius: 50%; background: var(--wp-card-2); display:grid; place-items:center; }
