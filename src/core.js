@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.10.2";
+const WP_VERSION = "0.10.3";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -158,7 +158,7 @@ class WpPage extends HTMLElement {
     }));
     root.getElementById("chips")?.addEventListener("click", (e) => {
       const b = e.target.closest("[data-chip]"); if (!b) return;
-      this._chipOpen = +b.dataset.chip; this._chipAnim = Date.now() + 450; this._renderLayer();
+      this._chipOpen = +b.dataset.chip; this._chipAnim = Date.now() + 450; this._linger = new Map(); this._shown = new Set(); this._renderLayer();
     });
     root.getElementById("layer").addEventListener("click", (e) => this._layerClick(e));
     root.getElementById("clock").addEventListener("click", () => {
@@ -305,14 +305,27 @@ class WpPage extends HTMLElement {
     let html = "";
     const ch = this._chipOpen != null ? this._config.chips?.[this._chipOpen] : null;
     if (ch) {
-      const h = this._hass, items = this._chipItems(ch), ctl = !!ch.control;
+      const h = this._hass, onItems = this._chipItems(ch), ctl = !!ch.control;
+      // an item that goes off while the list is open stays (dimmed, with Turn on) for LINGER_MS before it drops out
+      const LINGER_MS = 10000, now = Date.now(), onIds = new Set(onItems.map((st) => st.entity_id));
+      this._linger ||= new Map(); this._shown ||= new Set();
+      this._shown.forEach((id) => { if (!onIds.has(id) && !this._linger.has(id)) this._linger.set(id, now + LINGER_MS); });
+      onIds.forEach((id) => this._linger.delete(id));
+      for (const [id, until] of this._linger) if (until <= now || !h.states[id]) this._linger.delete(id);
+      const items = [...onItems, ...[...this._linger.keys()].map((id) => h.states[id])]
+        .sort((a, b) => (a.attributes.friendly_name || a.entity_id).localeCompare(b.attributes.friendly_name || b.entity_id));
+      this._shown = new Set(items.map((st) => st.entity_id));
+      clearTimeout(this._lingerT);
+      if (this._linger.size) this._lingerT = setTimeout(() => this._renderLayer(), Math.max(50, Math.min(...this._linger.values()) - now + 20));
       const area = (st) => { const e = h.entities?.[st.entity_id]; const a = e?.area_id || (e?.device_id && h.devices?.[e.device_id]?.area_id); return a ? h.areas?.[a]?.name : null; };
       const row = (st) => {
         const a = st.attributes, bri = a.brightness != null ? `${Math.round((a.brightness / 255) * 100)}%` : null;
-        const sub = [ch.group_by_area ? null : area(st), bri, `${ch.since || "on"} for ${agoLong(st.last_changed)}`].filter(Boolean).join(" · ");
-        return `<div class="li"><span class="lic" style="--chip:${$esc(ch.color || "var(--wp-accent)")}">${icon(a.icon || ch.item_icon || ch.icon)}</span>
+        const gone = this._linger.has(st.entity_id);
+        const sub = gone ? [ch.group_by_area ? null : area(st), "Turned off"].filter(Boolean).join(" · ")
+          : [ch.group_by_area ? null : area(st), bri, `${ch.since || "on"} for ${agoLong(st.last_changed)}`].filter(Boolean).join(" · ");
+        return `<div class="li ${gone ? "gone" : ""}"><span class="lic" style="--chip:${$esc(ch.color || "var(--wp-accent)")}">${icon(a.icon || ch.item_icon || ch.icon)}</span>
           <div class="lit"><b>${$esc(a.friendly_name || st.entity_id)}</b><small>${$esc(sub)}</small></div>
-          ${ctl ? `<button class="off" data-off="${$esc(st.entity_id)}">${icon("mdi:power")}Turn off</button>` : ""}</div>`;
+          ${ctl ? gone ? `<button class="off on" data-on="${$esc(st.entity_id)}">${icon("mdi:power")}Turn on</button>` : `<button class="off" data-off="${$esc(st.entity_id)}">${icon("mdi:power")}Turn off</button>` : ""}</div>`;
       };
       let rows;
       if (ch.group_by_area) {
@@ -325,8 +338,8 @@ class WpPage extends HTMLElement {
       html = `<div class="ov${anim}" data-close="1"></div>
         <section class="dlg${anim}" role="dialog">
           <header><span class="lic big" style="--chip:${$esc(ch.color || "var(--wp-accent)")}">${icon(ch.icon || "mdi:circle")}</span>
-            <div><h3>${$esc(ch.name || "")}</h3><p>${`${items.length} ${$esc(ch.unit || "")}`.trim()}</p></div>
-            ${ctl && items.length > 1 ? `<button class="alloff" data-alloff="1">${icon("mdi:power")}Turn all off</button>` : ""}
+            <div><h3>${$esc(ch.name || "")}</h3><p>${`${onItems.length} ${$esc(ch.unit || "")}`.trim()}</p></div>
+            ${ctl && onItems.length > 1 ? `<button class="alloff" data-alloff="1">${icon("mdi:power")}Turn all off</button>` : ""}
             <button class="x" data-close="1" aria-label="Close">${icon("mdi:close")}</button></header>
           <div class="list">${rows || `<div class="empty">${icon(ch.icon || "mdi:check")}<span>${$esc(ch.empty || "Nothing to show")}</span></div>`}</div>
         </section>`;
@@ -334,10 +347,11 @@ class WpPage extends HTMLElement {
     if (html !== this._layerHtml) { this._layerHtml = html; el.innerHTML = html; }
   }
   _layerClick(e) {
-    const t = e.target.closest("[data-close],[data-off],[data-alloff]"); if (!t) return;
+    const t = e.target.closest("[data-close],[data-off],[data-on],[data-alloff]"); if (!t) return;
     const ch = this._config.chips?.[this._chipOpen];
-    if (t.dataset.close) { this._chipOpen = null; this._renderLayer(); return; }
+    if (t.dataset.close) { this._chipOpen = null; this._linger = new Map(); this._shown = new Set(); clearTimeout(this._lingerT); this._renderLayer(); return; }
     if (!ch) return;
+    if (t.dataset.on) { const id = t.dataset.on; this._hass.callService(id.split(".")[0], "turn_on", { entity_id: id }); t.disabled = true; t.classList.add("busy"); return; }
     const ids = t.dataset.off ? [t.dataset.off] : this._chipItems(ch).map((st) => st.entity_id);
     const byDomain = {};
     ids.forEach((id) => { (byDomain[id.split(".")[0]] ||= []).push(id); });
@@ -407,6 +421,7 @@ const WP_PAGE_CSS = `
   .off, .alloff { height: 50px; padding: 0 18px; font-size: 17px; background: var(--wp-card-2); color: var(--wp-text); } .off ha-icon, .alloff ha-icon { --mdc-icon-size: 22px; color: #f87171; }
   .alloff { background: color-mix(in srgb, #ef4444 16%, transparent); }
   .off.busy, .alloff.busy { opacity: .5; }
+  .li.gone .lic, .li.gone .lit { opacity: .45; filter: grayscale(1); transition: opacity .3s, filter .3s; } .off.on ha-icon { color: #4ade80; }
   .list { overflow-y: auto; padding: 8px 12px 14px; }
   .li { display:flex; align-items:center; gap: 14px; padding: 12px 10px; border-bottom: 1px solid var(--wp-border); } .li:last-child { border-bottom: 0; }
   .lit { flex: 1; min-width: 0; } .lit b { display:block; font-size: 19px; } .lit small { display:block; color: var(--wp-muted); font-size: 15px; margin-top: 2px; }
