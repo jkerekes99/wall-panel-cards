@@ -191,10 +191,12 @@ class WpmHome extends WpBase {
     const e = t.energy || {}, cl = t.climate || {}, s = t.security || {}, car = t.cars || {};
     ids.push(e.solar, e.home, e.grid_import, e.grid_export, cl.temperature, ...(cl.rooms || []), s.doors, s.windows, ...(s.cameras || []), ...(s.motion || []),
       car.battery, car.range, car.charging, car.plugged, car.charger_power, car.lock);
-    this._model().forEach((r) => ids.push(r.temperature, r.humidity, r.climate, r.target_entity, ...r.ids));
+    this._model().forEach((r) => ids.push(r.temperature, r.humidity, r.climate, r.target_entity, ...r.ids,
+      ...(r.blankets || []).flatMap((b) => [b.power, b.body, b.feet, b.timer, ...(b.remaining || [])]),
+      ...(r.media || []).map((m) => m.entity), ...(r.timers || []).flatMap((t) => [t.entity, t.timer])));
     return ids;
   }
-  _extraSig() { return `|${Math.floor(Date.now() / 60000)}|${this._open ?? ""}|${this._pmI ?? ""}`; }
+  _extraSig() { return `|${Math.floor(Date.now() / 60000)}|${this._open ?? ""}|${this._pmI ?? ""}|${this._remote ?? ""}`; }
   /* rooms: lights/fans/openings found from the area(s), plus include / minus exclude */
   _model() {
     const h = this._hass, c = this._config;
@@ -208,7 +210,7 @@ class WpmHome extends WpBase {
     const hide = new Set(c.hide || []);
     const rooms = (c.rooms || []).map((r, i) => {
       const areas = r.areas || (r.area ? [r.area] : []);
-      const ex = new Set([...(r.exclude || []), ...hide]);
+      const ex = new Set([...(r.exclude || []), ...hide, ...(r.blankets || []).map((b) => b.power), ...(r.timers || []).map((t) => t.entity)]);
       const ids = [...new Set([...areas.flatMap((a) => byArea[a] || []), ...(r.include || [])])].filter((id) => !ex.has(id))
         .filter((id) => /^(light|fan|switch|cover|binary_sensor)\./.test(id))
         .filter((id) => !id.startsWith("switch.") || (r.include || []).includes(id));
@@ -354,8 +356,9 @@ class WpmHome extends WpBase {
     if (sh._h !== head) { sh._h = head; sh.innerHTML = head; }
     if (sb._h !== body) { sb._h = body; sb.innerHTML = body; }
     host._h = "open";
+    if (!this._cdT && sb.querySelector("[data-cd]")) this._cdT = setInterval(() => this._tick(), 1000);
   }
-  _closeSheet() { this._open = null; this._sig = null; this._renderSheet(); }
+  _closeSheet() { this._open = null; this._remote = null; clearInterval(this._cdT); this._cdT = null; this._sig = null; this._renderSheet(); }
   _sheetHtml(r) {
     const h = this._hass, s = this._roomState(r), st = (id) => h.states[id];
     const head = `<span class="ri big ${s.lit.length ? "lit" : ""}">${icon(r.icon || "mdi:floor-plan")}</span>
@@ -405,8 +408,79 @@ class WpmHome extends WpBase {
     const leaks = s.leaks.map((id) => { const wet = st(id).state === "on"; return stRow(id, wet ? "mdi:water-alert" : "mdi:water-check-outline", wet ? "Leak!" : "Dry", wet ? "bad" : "ok"); });
     const mot = s.motion.map((id) => { const e = st(id), on = e.state === "on"; return stRow(id, on ? "mdi:motion-sensor" : "mdi:motion-sensor-off", on ? "Detected" : `Clear · ${ago(e.last_changed)}`, on ? "hot" : ""); });
     const sensors = sec("Doors, windows & sensors", [...covers, ...opens, ...leaks, ...mot].join(""));
-    const body = `${clim}${lights}${devices}${sensors}` || `<p class="none">Nothing to control in this room.</p>`;
+    const body = `${clim}${this._mediaHtml(r)}${lights}${this._blanketsHtml(r)}${this._timersHtml(r)}${devices}${sensors}` || `<p class="none">Nothing to control in this room.</p>`;
     return [head, body];
+  }
+  /* ---------- room extras: TV, electric blankets, timer-driven switches ---------- */
+  _mediaHtml(r) {
+    const h = this._hass, ACTIVE = ["playing", "paused", "on", "idle", "buffering"];
+    return (r.media || []).map((m, k) => {
+      const s = h.states[m.entity]; if (!s || !ACTIVE.includes(s.state)) return "";
+      const a = s.attributes, playing = s.state === "playing", key = `${r.i}:${k}`, open = this._remote === key;
+      const apps = (m.apps || []).filter((x) => (a.source_list || []).includes(x));
+      const b = (svc, ic, cls = "") => `<button class="mb ${cls}" data-mp="${$esc(m.entity)}|${svc}">${icon(ic)}</button>`;
+      const pad = (cmd, ic, cls) => `<button class="pad ${cls}" data-rc="${$esc(m.remote || "")}|${cmd}">${ic.startsWith("mdi:") ? icon(ic) : ic}</button>`;
+      return `<div class="grp"><div class="gh"><h4>${$esc(m.name || "TV")}</h4><button class="mini" data-mp="${$esc(m.entity)}|turn_off">${icon("mdi:power")}Turn off</button></div><div class="card tv">
+        <div class="tvh">${a.entity_picture ? `<img src="${$esc(a.entity_picture)}" alt="" onerror="this.remove()">` : `<span class="rico">${icon("mdi:television-play")}</span>`}
+          <div class="tvt"><small>${$esc(a.app_name || a.source || (playing ? "Playing" : s.state === "paused" ? "Paused" : "On"))}</small><b>${$esc(a.media_title || (s.state === "idle" ? "Home screen" : "On"))}</b>${a.media_artist || a.media_series_title ? `<span>${$esc(a.media_artist || a.media_series_title)}</span>` : ""}</div></div>
+        <div class="tvb">${b("media_previous_track", "mdi:skip-previous")}${b("media_play_pause", playing ? "mdi:pause" : "mdi:play", "pri")}${b("media_next_track", "mdi:skip-next")}${b("volume_down", "mdi:volume-minus")}${b("volume_mute", a.is_volume_muted ? "mdi:volume-off" : "mdi:volume-mute")}${b("volume_up", "mdi:volume-plus")}</div>
+        ${m.remote ? `<button class="rtog ${open ? "on" : ""}" data-remote="${key}">${icon("mdi:remote-tv")}${open ? "Hide remote" : "Remote"}${icon(open ? "mdi:chevron-up" : "mdi:chevron-down")}</button>` : ""}
+        ${m.remote && open ? `<div class="rm"><div class="dpad">${pad("up", "mdi:chevron-up", "u")}${pad("left", "mdi:chevron-left", "l")}${pad("select", "OK", "ok")}${pad("right", "mdi:chevron-right", "r")}${pad("down", "mdi:chevron-down", "d")}</div>
+          <div class="rrow">${pad("menu", "mdi:arrow-left", "")}${pad("home", "mdi:home-outline", "")}${pad("top_menu", "mdi:menu", "")}</div></div>` : ""}
+        ${apps.length ? `<div class="apps">${apps.map((x) => `<button class="app ${a.app_name === x || a.source === x ? "on" : ""}" data-src="${$esc(m.entity)}|${$esc(x)}">${$esc(x)}</button>`).join("")}</div>` : ""}
+      </div></div>`;
+    }).join("");
+  }
+  _pend(id, v) { const p = this._pendV?.[id]; return p && p.until > Date.now() ? p.v : v; }
+  _blanketsHtml(r) {
+    const h = this._hass; if (!r.blankets?.length) return "";
+    const fmtLeft = (sec) => { const m = Math.round(sec / 60); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m} min`; };
+    const levels = (id, label) => {
+      const s = h.states[id]; if (!s) return "";
+      const a = s.attributes, min = +(a.min ?? 0), max = +(a.max ?? 6), cur = Math.round(this._pend(id, num(s.state) ?? 0));
+      const btns = []; for (let v = min; v <= max; v++) btns.push(`<button class="${v === cur ? "on" : ""}" style="--lv:${(v - min) / (max - min || 1)}" data-lv="${$esc(id)}|${v}">${v === 0 ? "Off" : v}</button>`);
+      return `<div class="bl"><span>${label}</span><div class="lv">${btns.join("")}</div></div>`;
+    };
+    const side = (b) => {
+      const p = h.states[b.power], on = p?.state === "on", unav = wpmBad(p);
+      const rem = Math.max(0, ...(b.remaining || []).map((id) => num(h.states[id]?.state) || 0));
+      const t = b.timer && h.states[b.timer], tcur = t ? this._pend(b.timer, t.state) : null;
+      return `<div class="bk ${on ? "on" : ""} ${unav ? "unav" : ""}">
+        <div class="rr"><span class="rico bki">${icon(b.icon || "mdi:heating-coil")}</span>
+          <div class="rtx"><b>${$esc(b.name || this._name(b.power, r))}</b><small>${unav ? "Unavailable" : on ? (rem > 30 ? `On · ${fmtLeft(rem)} left` : "On") : "Off"}</small></div>
+          <button class="sw ${on ? "on" : ""}" data-toggle="${$esc(b.power)}" ${unav ? "disabled" : ""} aria-label="Power"><i></i></button></div>
+        ${levels(b.body, "Body")}${levels(b.feet, "Feet")}
+        ${t ? `<div class="bl"><span>Timer</span><div class="tm">${(t.attributes.options || []).map((o) => `<button class="${o === tcur ? "on" : ""}" data-sel="${$esc(b.timer)}|${$esc(o)}">${$esc(o)}</button>`).join("")}</div></div>` : ""}
+      </div>`;
+    };
+    return `<div class="grp"><div class="gh"><h4>${$esc(r.blanket_title || "Electric blanket")}</h4></div><div class="card">${r.blankets.map(side).join("")}</div></div>`;
+  }
+  _timersHtml(r) {
+    const h = this._hass; if (!r.timers?.length) return "";
+    const rows = r.timers.map((t) => {
+      const sw = h.states[t.entity], tm = h.states[t.timer]; if (!sw && !tm) return "";
+      const active = tm?.state === "active", on = active || sw?.state === "on", col = t.color || "#ef4444";
+      const left = active && tm.attributes.finishes_at ? Math.max(0, Date.parse(tm.attributes.finishes_at) - Date.now()) : null;
+      const dur = (tm?.attributes.duration || "0:0:0").split(":").map(Number), durMs = ((dur[0] * 60 + dur[1]) * 60 + (dur[2] || 0)) * 1000;
+      return `<div class="row tmr ${on ? "on" : ""}" style="--tc:${$esc(col)}"><div class="rr"><button class="rico" data-more="${$esc(t.timer || t.entity)}">${icon(t.icon || "mdi:heat-wave")}</button>
+          <button class="rtx" data-more="${$esc(t.timer || t.entity)}"><b>${$esc(t.name || this._name(t.entity, r))}</b><small>${active ? `<span data-cd="${$esc(t.timer)}">${this._cd(left)}</span> left` : on ? "On · no timer running" : `Off · ${$esc(t.off_text || `starts a ${this._durTxt(durMs)} timer`)}`}</small></button>
+          <button class="sw ${on ? "on" : ""}" data-tmr="${$esc(t.timer)}|${active ? "cancel" : on ? "off" : "start"}|${$esc(t.entity)}" aria-label="Toggle"><i></i></button></div>
+        ${active && durMs ? `<div class="tbar"><i data-cdbar="${$esc(t.timer)}" data-dur="${durMs}" style="width:${Math.min(100, (left / durMs) * 100)}%"></i></div>` : ""}</div>`;
+    }).join("");
+    return rows ? `<div class="grp"><div class="gh"><h4>${$esc(r.timers_title || "Timers")}</h4></div><div class="card">${rows}</div></div>` : "";
+  }
+  _cd(ms) { if (ms == null) return "–"; const t = Math.round(ms / 1000), hh = Math.floor(t / 3600), mm = Math.floor((t % 3600) / 60), ss = t % 60; return `${hh ? `${hh}:${String(mm).padStart(2, "0")}` : mm}:${String(ss).padStart(2, "0")}`; }
+  _durTxt(ms) { const m = Math.round(ms / 60000); return m >= 60 ? `${+(m / 60).toFixed(1)}-hour` : `${m}-minute`; }
+  // live countdown while a sheet with a running timer is open (text only, no re-render)
+  _tick() {
+    const sb = this.shadowRoot?.getElementById("sb");
+    const els = sb ? sb.querySelectorAll("[data-cd],[data-cdbar]") : [];
+    if (!els.length) { clearInterval(this._cdT); this._cdT = null; return; }
+    els.forEach((el) => {
+      const id = el.dataset.cd || el.dataset.cdbar, fin = Date.parse(this._hass.states[id]?.attributes.finishes_at || ""); if (!fin) return;
+      const left = Math.max(0, fin - Date.now());
+      if (el.dataset.cd) el.textContent = this._cd(left); else el.style.width = `${Math.min(100, (left / +el.dataset.dur) * 100)}%`;
+    });
   }
   /* ---------- person location sheet (map + details) ---------- */
   _pmOpen(i) {
@@ -478,6 +552,28 @@ class WpmHome extends WpBase {
       const r = this._model()[+el.dataset.ac], s = this._roomState(r);
       el.classList.toggle("on", !s.acOn);
       this._call("climate", s.acOn ? "turn_off" : "turn_on", { entity_id: r.climate }); return;
+    }
+    if ((el = t("[data-mp]"))) {
+      const [id, svc] = el.dataset.mp.split("|"), a = this._hass.states[id]?.attributes || {};
+      this._call("media_player", svc, svc === "volume_mute" ? { entity_id: id, is_volume_muted: !a.is_volume_muted } : { entity_id: id }); return;
+    }
+    if ((el = t("[data-rc]"))) { const [id, cmd] = el.dataset.rc.split("|"); if (id) this._call("remote", "send_command", { entity_id: id, command: cmd }); return; }
+    if ((el = t("[data-src]"))) { const [id, src] = el.dataset.src.split("|"); this._call("media_player", "select_source", { entity_id: id, source: src }); return; }
+    if ((el = t("[data-remote]"))) { this._remote = this._remote === el.dataset.remote ? null : el.dataset.remote; this._renderSheet(); return; }
+    if ((el = t("[data-lv]"))) {
+      const [id, v] = el.dataset.lv.split("|");
+      (this._pendV ||= {})[id] = { v: +v, until: Date.now() + 5000 }; this._renderSheet();
+      this._call(id.split(".")[0], id.startsWith("select.") ? "select_option" : "set_value", id.startsWith("select.") ? { entity_id: id, option: v } : { entity_id: id, value: +v }); return;
+    }
+    if ((el = t("[data-sel]"))) {
+      const [id, o] = el.dataset.sel.split("|");
+      (this._pendV ||= {})[id] = { v: o, until: Date.now() + 5000 }; this._renderSheet();
+      this._call("select", "select_option", { entity_id: id, option: o }); return;
+    }
+    if ((el = t("[data-tmr]"))) {
+      const [id, act, sw] = el.dataset.tmr.split("|");
+      el.classList.toggle("on", act === "start");
+      if (act === "off") this._call("homeassistant", "turn_off", { entity_id: sw }); else this._call("timer", act, { entity_id: id }); return;
     }
     if ((el = t("[data-tg]"))) { this._stepTarget(this._model()[+el.dataset.roomI], +el.dataset.tg); return; }
     if ((el = t("[data-more]"))) { this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: el.dataset.more }, bubbles: true, composed: true })); return; }
@@ -627,5 +723,35 @@ const WPM_HOME_CSS = `
   .pmr > ha-icon { --mdc-icon-size: 20px; color: var(--wp-accent); flex: none; margin-top: 1px; } .pmr.ok > ha-icon { color: var(--wp-ok); } .pmr.warn > ha-icon { color: var(--wp-warn); }
   .pmr div { min-width: 0; display:flex; flex-direction:column; } .pmr small { color: var(--wp-muted); font-size: 12px; font-weight: 600; }
   .pmr b { font-size: 15px; font-weight: 700; overflow-wrap: anywhere; } .pmr em { display:block; font-style: normal; font-size: 12px; font-weight: 500; color: var(--wp-muted); margin-top: 1px; }
+  /* TV */
+  .tv { padding: 10px 10px 12px; }
+  .tvh { display:flex; align-items:center; gap: 10px; } .tvh img { width: 64px; height: 40px; object-fit: cover; border-radius: 8px; flex: none; }
+  .tvt { min-width: 0; display:flex; flex-direction:column; } .tvt small { font-size: 12px; color: var(--wp-muted); font-weight: 700; } .tvt b { font-size: 15.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .tvt span { font-size: 12.5px; color: var(--wp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tvb { display:grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 10px; }
+  .mb, .pad, .app, .rtog { all: unset; box-sizing: border-box; cursor: pointer; }
+  .mb { height: 42px; border-radius: 12px; display:grid; place-items:center; background: var(--wp-card); border: 1px solid var(--wp-border); --mdc-icon-size: 22px; } .mb.pri { background: var(--wp-accent); color: #fff; border-color: transparent; }
+  .mb:active, .pad:active { transform: scale(.94); }
+  .rtog { width: 100%; display:flex; align-items:center; justify-content:center; gap: 6px; margin-top: 8px; padding: 9px; border-radius: 12px; font-size: 14px; font-weight: 700; color: var(--wp-muted); --mdc-icon-size: 18px; } .rtog.on { color: var(--wp-text); }
+  .rm { display:flex; flex-direction:column; align-items:center; gap: 10px; margin-top: 4px; }
+  .dpad { display:grid; grid-template-columns: repeat(3, 62px); grid-template-rows: repeat(3, 62px); gap: 6px; }
+  .pad { display:grid; place-items:center; border-radius: 16px; background: var(--wp-card); border: 1px solid var(--wp-border); --mdc-icon-size: 28px; font-weight: 800; font-size: 17px; }
+  .dpad .u { grid-column: 2; grid-row: 1; } .dpad .l { grid-column: 1; grid-row: 2; } .dpad .ok { grid-column: 2; grid-row: 2; border-radius: 50%; background: var(--wp-accent); color: #fff; border-color: transparent; } .dpad .r { grid-column: 3; grid-row: 2; } .dpad .d { grid-column: 2; grid-row: 3; }
+  .rrow { display:grid; grid-template-columns: repeat(3, 62px); gap: 6px; } .rrow .pad { height: 46px; --mdc-icon-size: 24px; }
+  .apps { display:flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 10px -10px 0; padding: 0 10px; } .apps::-webkit-scrollbar { display: none; }
+  .app { flex: none; padding: 8px 12px; border-radius: 999px; font-size: 13px; font-weight: 700; background: var(--wp-card); border: 1px solid var(--wp-border); } .app.on { border-color: var(--wp-accent); color: var(--wp-accent); }
+  /* electric blankets */
+  .bk { padding: 10px 10px 12px; position: relative; } .bk + .bk { border-top: 1px solid var(--wp-border); }
+  .bk.on .bki { color: #f97316; background: color-mix(in srgb, #f97316 18%, transparent); border-color: transparent; } .bk .sw.on { background: #f97316; } .bk.unav { opacity: .5; }
+  .bl { display:flex; align-items:center; gap: 8px; margin: 9px 0 0 48px; } .bl > span { flex: none; width: 40px; font-size: 12.5px; font-weight: 700; color: var(--wp-muted); }
+  .lv { flex: 1; display:grid; grid-template-columns: 1.4fr repeat(6, 1fr); gap: 4px; }
+  .lv button, .tm button { all: unset; box-sizing: border-box; cursor: pointer; text-align: center; padding: 8px 0; border-radius: 10px; font-size: 13.5px; font-weight: 800; background: var(--wp-card); border: 1px solid var(--wp-border); color: var(--wp-muted); font-variant-numeric: tabular-nums; }
+  .lv button.on { color: #fff; border-color: transparent; background: color-mix(in srgb, #ef4444 calc(var(--lv) * 100%), #f59e0b); box-shadow: 0 2px 10px rgba(249,115,22,.35); }
+  .lv button:first-child.on { background: var(--wp-faint); box-shadow: none; }
+  .tm { flex: 1; min-width: 0; display:flex; gap: 4px; overflow-x: auto; scrollbar-width: none; } .tm::-webkit-scrollbar { display: none; }
+  .tm button { flex: none; padding: 8px 10px; } .tm button.on { color: #fff; background: var(--wp-accent); border-color: transparent; }
+  /* timer-driven switch (heated towel rack) */
+  :host .row.tmr .rico { color: var(--tc); } :host .row.tmr.on .rico { color: var(--tc); background: color-mix(in srgb, var(--tc) 18%, transparent); border-color: transparent; }
+  .row.tmr .sw.on { background: var(--tc); } .row.tmr.on .rtx small { color: var(--tc); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .tbar { height: 5px; margin: 8px 0 2px 48px; border-radius: 99px; background: var(--wp-track); overflow: hidden; } .tbar i { display:block; height: 100%; border-radius: 99px; background: var(--tc); transition: width 1s linear; }
 `;
 customElements.define("wpm-home", WpmHome);

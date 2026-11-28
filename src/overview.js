@@ -106,7 +106,7 @@ class WpPowerFlow extends WpBase {
       r.innerHTML = `<style>${WP_PALETTE}${WP_FLOW_CSS}</style>
       <section class="card">
         <header><div class="ttl">${icon("lu:house", "hico")}<div><h2>Live Power Flow</h2><p id="sub"></p></div></div><div class="chips" id="chips"></div></header>
-        <div class="scene ${G.photo ? "photo" : ""}" data-go="${c.tap || ""}">${G.photo ? `<img class="ph" src="${$esc(img)}" alt="">${imgCar ? `<img class="ph car" src="${$esc(imgCar)}" alt="">` : ""}` : ""}<div class="stage ${G.photo ? "photo" : ""}">
+        <div class="scene ${G.photo ? "photo" : ""}" style="--ar:${G.ratio}" data-go="${c.tap || ""}">${G.photo ? `<img class="ph" src="${$esc(img)}" alt="">${imgCar ? `<img class="ph car" src="${$esc(imgCar)}" alt="">` : ""}` : ""}<div class="stage ${G.photo ? "photo" : ""}">
           ${G.photo ? "" : WP_HOUSE_SVG(night)}
           <svg class="flows" viewBox="${G.vb}" preserveAspectRatio="none"><g id="fl"></g>
             <defs><radialGradient id="hubg" cx="50%" cy="35%" r="70%"><stop offset="0" stop-color="#1d4f91"/><stop offset="1" stop-color="#0b1b38"/></radialGradient></defs>
@@ -114,6 +114,7 @@ class WpPowerFlow extends WpBase {
           <div class="lbl" id="l-solar" style="${G.photo ? lp("solar", [62, 4]) : ""}"></div><div class="lbl" id="l-grid" style="${G.photo ? lp("grid", [80, 22]) : ""}"></div>
           <div class="lbl" id="l-home" style="${G.photo ? lp("home", [56, 80]) : ""}"></div><div class="lbl" id="l-ev" style="${G.photo ? lp("ev", [3, 50]) : ""}"></div>
         </div></div>
+        <div class="mrow" id="mrow"></div>
         <div class="tiles" id="tiles"></div>
       </section>`;
       r.querySelectorAll("[data-go]").forEach((el) => el.addEventListener("click", () => this._go(el.dataset.go)));
@@ -152,6 +153,12 @@ class WpPowerFlow extends WpBase {
     set("l-grid", `<span class="lic grid ${gridW > 0 ? "imp" : gridW < 0 ? "exp" : ""}">${WP_PYLON_ICON}</span><div class="lbox"><small>Grid</small><b>${kW(Math.abs(gridW))} <i>kW</i></b><em class="${gridW > 0 ? "p" : gridW < 0 ? "g" : ""}">${gridW > 0 ? "Importing" : gridW < 0 ? "Exporting" : "Idle"}</em></div>`);
     set("l-home", `<div class="lbox"><small>Home use</small><b>${kW(home)} <i>kW</i></b></div>`);
     set("l-ev", carHere ? `<div class="lbox"><small>${$esc(c.ev_name || "Car")}</small><b>${kW(ev)} <i>kW</i></b><em class="${ev > 50 ? "c" : ""}">${ev > 50 ? "Charging" : "Not charging"}</em></div>` : "");
+    // phone: the same readings as a strip under the picture (the floating labels hide)
+    const mc = (ic, cls, label, w, em, emc) => `<div class="mc ${cls}"><span class="mi">${ic}</span><div><small>${label}</small><b>${kW(w)}<i> kW</i></b>${em ? `<em class="${emc || ""}">${em}</em>` : ""}</div></div>`;
+    set("mrow", mc(WP_SUN_ICON, solar > 50 ? "on" : "", "Solar", solar, solar > 50 ? "Generating" : night ? "Night" : "Inactive", solar > 50 ? "y" : "")
+      + mc(icon("lu:house"), "hm", "Home", home, "")
+      + mc(WP_PYLON_ICON, gridW > 0 ? "on imp" : gridW < 0 ? "on exp" : "", "Grid", Math.abs(gridW), gridW > 0 ? "Importing" : gridW < 0 ? "Exporting" : "Idle", gridW > 0 ? "p" : gridW < 0 ? "g" : "")
+      + (carHere ? mc(icon("lu:car-front"), "car", $esc(c.ev_name || "Car"), ev, ev > 50 ? "Charging" : "Idle", ev > 50 ? "c" : "") : ""));
     this._clampLabels();
     const sx = c.stats || {};
     const genT = stateNum(h, sx.generation), impT = stateNum(h, sx.import), expT = stateNum(h, sx.export);
@@ -246,6 +253,7 @@ const WP_FLOW_CSS = `
   .ph.car { opacity: 0; } .withcar .ph.car { opacity: 1; }
   :host(:not([dark])) .ph { -webkit-mask-image: none; mask-image: none; }
   .lbl:empty { display:none; }
+  .mrow { display:none; }
   .tiles { display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
   .tile { display:flex; flex-direction:column; justify-content:space-between; gap: 10px; padding: 13px 14px 12px; border-radius: 18px; background: var(--wp-card-2); border: 1px solid var(--wp-border); min-width: 0; }
   .th { display:flex; align-items:center; gap: 11px; min-width: 0; } .th > div { min-width: 0; }
@@ -264,9 +272,16 @@ const WP_FLOW_CSS = `
     :host { height: auto; } .card { padding: 14px 14px 14px; gap: 10px; }
     .ttl { gap: 10px; } .ttl > svg.hico { --mdc-icon-size: 26px; } h2 { font-size: 19px; white-space: nowrap; } header p { display: none; } header { align-items: center; }
     .chips { gap: 5px; } .chip { padding: 4px 9px; font-size: 12px; gap: 5px; } .chip i { width: 7px; height: 7px; }
-    .scene { flex: none; height: 250px; min-height: 0; } .scene.photo { margin: 0 -14px; }
-    .lbl { gap: 4px; } .lbox { padding: 5px 9px; border-radius: 11px; } .lic { width: 34px; height: 34px; } .lic.grid svg { width: 30px; height: 30px; }
-    .lbl small { font-size: 11px; } .lbl b { font-size: 17px; } .lbl b i { font-size: 12px; } .lbl em { font-size: 11px; }
+    .scene { flex: none; height: 230px; min-height: 0; } .scene.photo { margin: 0 -14px; height: auto; aspect-ratio: var(--ar, 1.84); }
+    .scene.photo .lbl { display: none; }
+    .mrow { display:grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+    .mc { display:flex; align-items:center; gap: 6px; min-width: 0; padding: 8px 7px; border-radius: 14px; background: var(--wp-card-2); border: 1px solid var(--wp-border); }
+    .mc > div { min-width: 0; } .mc small { display:block; font-size: 11px; color: var(--wp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .mc b { display:block; font-size: 15px; line-height: 1.15; white-space: nowrap; } .mc b i { font-style: normal; font-size: 11px; color: var(--wp-muted); }
+    .mc em { display:block; font-style: normal; font-size: 10.5px; font-weight: 700; color: var(--wp-muted); white-space: nowrap; } .mc em.y { color: #f59e0b; } .mc em.p { color: #a78bfa; } .mc em.g { color: #22c55e; } .mc em.c { color: #06b6d4; }
+    .mi { flex: none; width: 22px; height: 22px; display:grid; place-items:center; --mdc-icon-size: 20px; --lu-stroke: 2; } .mi svg { width: 100%; height: 100%; overflow: visible; }
+    .mc:not(.on) .mi svg:not(.lu) { filter: grayscale(1) opacity(.65); } .mc:first-child.on .mi svg { filter: none; }
+    .mi { color: var(--wp-muted); } .mc.hm .mi { color: #38bdf8; } .mc.car .mi { color: #22d3ee; } .mc.imp .mi { color: #a78bfa; } .mc.exp .mi { color: #4ade80; }
     .tiles { grid-template-columns: 1fr 1fr; gap: 8px; } .tile { padding: 11px 12px 10px; gap: 8px; border-radius: 16px; }
     .th { gap: 8px; } .ti { --mdc-icon-size: 26px; } .th h4 { font-size: 13px; } .th b { font-size: 21px; } .th b i { font-size: 14px; } .money { font-size: 12px; }
     .tf.yr { gap: 8px; padding-top: 8px; } .ti2 { --mdc-icon-size: 22px; margin: 0; } .tf.yr small { font-size: 12px; } .tf.yr b { font-size: 17px; } .tf.yr b i { font-size: 12px; }

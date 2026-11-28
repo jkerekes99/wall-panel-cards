@@ -240,6 +240,7 @@ class WpSecurity extends WpBase {
       if (kind === "toggle") this._call(id.split(".")[0], "toggle", { entity_id: id });
       else if (kind === "select") this._call("select", "select_option", { entity_id: id, option: val });
       else if (kind === "mute") { this._muted = !this._muted; const v = wpRingGrab.video(this._vid); if (v) { v.muted = this._muted; if (!this._muted) { v.volume = 1; v.play?.(); } } this._muteBtn(); }
+      else if (kind === "drawer") { this.shadowRoot.getElementById("drawer")?.classList.toggle("open"); }
       else if (kind === "num") { const s = this._hass.states[id]; const v = Math.min(+s.attributes.max, Math.max(+s.attributes.min, +s.state + +val)); this._call("number", "set_value", { entity_id: id, value: v }); }
       return;
     }
@@ -251,7 +252,16 @@ class WpSecurity extends WpBase {
   async _buildLive() {
     const r = this.shadowRoot, i = this._open, cam = this._cams()[i]; if (!cam) return;
     const pop = r.getElementById("pop");
-    pop.innerHTML = `<div class="scrim" data-x></div><div class="sheet">
+    const phone = window.matchMedia?.("(max-width: 600px)").matches;
+    if (phone) {
+      // phone: full-screen picture with pinch / double-tap zoom; controls in a drawer
+      pop.innerHTML = `<div class="fsv" id="fsv">
+        <div class="zoom" id="zoom"><div class="vid" id="vid"></div></div>
+        <div class="fsh"><div class="nm"><h3>${$esc(cam.name)}</h3><p id="p-sub"></p></div><button class="x" data-x aria-label="Close">${icon("lu:x")}</button></div>
+        <div class="fsb"><button class="mute" id="mute" data-act="mute"></button><span class="zl" id="zl"></span><button class="fsc" data-act="drawer">${icon("lu:sliders-horizontal")}Controls</button></div>
+        <div class="drawer" id="drawer"><div class="dh"><b>Controls</b><button class="fsc dd" data-act="drawer">Done</button></div><div class="side" id="p-side"></div></div></div>`;
+      this._zoomInit(r.getElementById("fsv"), r.getElementById("zoom"));
+    } else pop.innerHTML = `<div class="scrim" data-x></div><div class="sheet">
       <div class="lh"><span class="cico">${icon(cam.type === "doorbell" ? "lu:bell" : "lu:cctv")}</span><div class="nm"><h3>${$esc(cam.name)}</h3><p id="p-sub"></p></div><button class="x" data-x>${icon("lu:x")}</button></div>
       <div class="lb"><div class="vidbox"><div class="vid" id="vid"></div><button class="mute" id="mute" data-act="mute"></button></div><div class="side" id="p-side"></div></div></div>`;
     this._parts["p-sub"] = this._parts["p-side"] = null; this._muted = false; this._muteBtn();
@@ -286,6 +296,41 @@ class WpSecurity extends WpBase {
     }, 500);
   }
   _muteBtn() { const b = this.shadowRoot?.getElementById("mute"); if (!b) return; const h = `${icon(this._muted ? "lu:volume-x" : "lu:volume-2")}<span>${this._muted ? "Sound off" : "Sound on"}</span>`; if (b._h !== h) { b._h = h; b.innerHTML = h; } }
+  // pinch to zoom (1–5×), drag to pan when zoomed, double-tap to toggle 2.5×; a single tap hides/shows the overlay
+  _zoomInit(box, z) {
+    let s = 1, tx = 0, ty = 0, pts = new Map(), g = null, lastTap = 0, moved = false;
+    const zl = this.shadowRoot.getElementById("zl");
+    const clamp = () => { const w = box.clientWidth, hh = box.clientHeight; s = Math.min(5, Math.max(1, s)); tx = Math.min(0, Math.max(w - w * s, tx)); ty = Math.min(0, Math.max(hh - hh * s, ty)); };
+    const apply = (anim) => { clamp(); z.style.transition = anim ? "transform .2s" : "none"; z.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`; if (zl) zl.textContent = s > 1.02 ? `${s.toFixed(1)}×` : ""; };
+    const zoomAt = (ns, cx, cy) => { const k = ns / s; tx = cx - (cx - tx) * k; ty = cy - (cy - ty) * k; s = ns; };
+    const pos = (e) => { const b = box.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+    box.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button, .drawer")) return;
+      box.setPointerCapture?.(e.pointerId); pts.set(e.pointerId, pos(e)); moved = false;
+      if (pts.size === 2) { const [a, b] = [...pts.values()]; g = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), s, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2, tx, ty }; }
+      else if (pts.size === 1) g = { px: pos(e)[0], py: pos(e)[1], tx, ty };
+    });
+    box.addEventListener("pointermove", (e) => {
+      if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, pos(e));
+      if (pts.size === 2 && g?.d) {
+        const [a, b] = [...pts.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), cx = (a[0] + b[0]) / 2, cy = (a[1] + b[1]) / 2;
+        s = g.s; tx = g.tx; ty = g.ty; zoomAt(g.s * (d / g.d), g.cx, g.cy); tx += cx - g.cx; ty += cy - g.cy; moved = true; apply(false);
+      } else if (pts.size === 1 && g && g.px != null) {
+        const [x, y] = pos(e); if (Math.hypot(x - g.px, y - g.py) > 6) moved = true;
+        if (s > 1) { tx = g.tx + x - g.px; ty = g.ty + y - g.py; apply(false); }
+      }
+    });
+    const up = (e) => {
+      if (!pts.has(e.pointerId)) return; const p0 = pts.get(e.pointerId); pts.delete(e.pointerId);
+      if (pts.size === 1) { const [q] = [...pts.values()]; g = { px: q[0], py: q[1], tx, ty }; return; }
+      g = null; if (moved || e.type === "pointercancel") return;
+      const now = Date.now();
+      if (now - lastTap < 300) { lastTap = 0; clearTimeout(this._tapT); if (s > 1.05) { s = 1; tx = 0; ty = 0; } else zoomAt(2.5, p0[0], p0[1]); apply(true); }
+      else { lastTap = now; this._tapT = setTimeout(() => box.classList.toggle("bare"), 280); }
+    };
+    box.addEventListener("pointerup", up); box.addEventListener("pointercancel", up);
+    apply(false);
+  }
   _closeLive() { clearInterval(this._audioT); this._open = null; this._vid?.remove(); this._vid = null; const pop = this.shadowRoot?.getElementById("pop"); if (pop) pop.innerHTML = ""; }
   _updateLive(infos) {
     const h = this._hass, i = this._open, cam = this._cams()[i], f = infos[i]; if (!cam) return;
@@ -387,5 +432,19 @@ const WPS_CSS = `
     .lb { display:flex; flex-direction:column; gap: 12px; padding: 0 12px 14px; overflow-y: auto; overscroll-behavior: contain; }
     .vidbox { flex: none; border-radius: 16px; aspect-ratio: 16 / 9; } .side { flex: none; overflow: visible; }
   }
+  /* phone full-screen live view */
+  .fsv { position: fixed; inset: 0; z-index: 60; background: #000; overflow: hidden; touch-action: none; animation: wpsf .2s; color: #fff; }
+  .fsv .zoom { position: absolute; inset: 0; transform-origin: 0 0; display:flex; align-items:center; justify-content:center; will-change: transform; }
+  .fsv .vid { width: 100%; max-width: calc(100vh * 16 / 9); max-width: calc(100dvh * 16 / 9); } .fsv .vid > * { pointer-events: none; }
+  .fsh { position: absolute; left: 0; right: 0; top: 0; display:flex; align-items:flex-start; gap: 10px; padding: calc(env(safe-area-inset-top, 0px) + 10px) 12px 26px 16px; background: linear-gradient(rgba(0,0,0,.65), transparent); transition: opacity .25s; }
+  .fsh .nm h3 { font-size: 19px; color: #fff; } .fsh .nm p { margin-top: 6px; overflow: visible; flex-wrap: wrap; }
+  .fsh .x { background: rgba(255,255,255,.16); border-color: transparent; color: #fff; }
+  .fsb { position: absolute; left: 0; right: 0; bottom: 0; display:flex; align-items:center; gap: 10px; padding: 26px 14px calc(env(safe-area-inset-bottom, 0px) + 14px); background: linear-gradient(transparent, rgba(0,0,0,.65)); transition: opacity .25s; }
+  .fsb .mute { position: static; } .zl { flex: 1; text-align: center; font-size: 14px; font-weight: 700; color: rgba(255,255,255,.85); font-variant-numeric: tabular-nums; }
+  .fsc { all: unset; cursor:pointer; display:inline-flex; align-items:center; gap: 7px; padding: 9px 14px; border-radius: 999px; background: rgba(8,12,24,.62); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); font-size: 14px; font-weight: 700; --mdc-icon-size: 17px; --lu-stroke: 2.2; }
+  .fsv.bare .fsh, .fsv.bare .fsb { opacity: 0; pointer-events: none; }
+  .drawer { position: absolute; left: 0; right: 0; bottom: 0; max-height: 62%; overflow-y: auto; padding: 14px 14px calc(env(safe-area-inset-bottom, 0px) + 16px); background: var(--wp-card); color: var(--wp-text); border-radius: 24px 24px 0 0; transform: translateY(105%); transition: transform .25s; touch-action: pan-y; }
+  :host([dark]) .drawer { background: #0f1a33; } .drawer.open { transform: none; } .drawer { z-index: 3; } .drawer .side > h5:first-child { display: none; }
+  .dh { display:flex; align-items:center; justify-content:space-between; margin-bottom: 4px; } .dh b { font-size: 17px; } .fsc.dd { background: var(--wp-card-2); color: var(--wp-text); }
 `;
 customElements.define("wp-security", WpSecurity);
