@@ -82,7 +82,7 @@ const WP_LUCIDE = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.9.19";
+const WP_VERSION = "0.9.20";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -949,7 +949,10 @@ class WpClimate extends HTMLElement {
     const fans = semOptions(union("fan_modes"), FAN_SEM).filter((o) => !all || ["auto", "quiet", "low", "medium", "high", "max"].includes(o.key));
     const vanes = semOptions(union("swing_modes"), VANE_SEM);
     const hvanes = semOptions(union("swing_horizontal_modes"), HVANE_SEM);
-    const curFan = !all ? semKeyOf(r0.fan, FAN_SEM) : null, curV = !all ? semKeyOf(r0.swing, VANE_SEM) : null, curH = !all ? semKeyOf(r0.hswing, HVANE_SEM) : null;
+    // the setting every selected room shares (Adjust all rooms highlights it; mixed settings highlight nothing)
+    const shared = (field, SEM) => { const ks = new Set(sel.map((r) => semKeyOf(r[field], SEM))); return ks.size === 1 ? [...ks][0] ?? null : null; };
+    const modeShared = all && sel.length && sel.every((r) => r.on && r.mode === sel[0].mode) ? sel[0].mode : null;
+    const curFan = shared("fan", FAN_SEM), curV = shared("swing", VANE_SEM), curH = shared("hswing", HVANE_SEM);
     const tmr = this._timer(this._taskId(all ? "all" : r0.i));
     const pct = Math.max(0, Math.min(1, ((target ?? lo) - lo) / (hi - lo || 1)));
     const R = 120, C = 2 * Math.PI * R, arc = 0.75; // 270° dial
@@ -983,7 +986,7 @@ class WpClimate extends HTMLElement {
             <button class="tbtn" data-act="schedules" data-i="${all ? "all" : r0.i}">${icon("mdi:calendar-clock")}Schedules</button></div>
         </div>
         <div class="right">
-          ${this._group("Mode", modes.map((m) => ({ key: m, label: MODES[m].label, icon: MODES[m].icon, on: anyOn && mode === m, cls: `m-${MODES[m].c}` })), all ? "allmode" : "mode")}
+          ${this._group("Mode", modes.map((m) => ({ key: m, label: MODES[m].label, icon: MODES[m].icon, on: anyOn && (all ? modeShared : mode) === m, cls: `m-${MODES[m].c}` })), all ? "allmode" : "mode")}
           ${showFanVane && fans.length ? this._group("Fan speed", fans.map((o) => ({ key: o.key, label: o.label, svg: this._fanSvg(o.key), on: curFan === o.key })), all ? "allfan" : "fan") : ""}
           ${showFanVane && vanes.length ? this._group("Air direction · up / down", vanes.map((o) => ({ key: o.key, label: o.label, svg: vaneSvg(o.key, false), on: curV === o.key })), all ? "allvane" : "vane") : ""}
           ${showFanVane && hvanes.length ? this._group("Air direction · left / right", hvanes.map((o) => ({ key: o.key, label: o.label, svg: vaneSvg(o.key, true), on: curH === o.key })), all ? "allhvane" : "hvane") : ""}
