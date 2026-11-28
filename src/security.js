@@ -372,5 +372,20 @@ const WPS_CSS = `
   .seg { display:flex; padding: 3px; gap: 3px; border-radius: 12px; background: var(--wp-track); } .seg button { all: unset; flex: 1; text-align:center; cursor:pointer; padding: 7px 4px; border-radius: 9px; font-size: 13px; font-weight: 700; color: var(--wp-muted); }
   .seg button.on { background: var(--wp-card); color: var(--wp-text); box-shadow: 0 1px 4px rgba(0,0,0,.18); }
   .pm { display:flex; gap: 6px; } .pm button { all: unset; cursor:pointer; width: 34px; height: 34px; border-radius: 10px; display:grid; place-items:center; background: var(--wp-card); border: 1px solid var(--wp-border); --mdc-icon-size: 17px; --lu-stroke: 2.4; }
+  /* phone (iPhone dashboard): summary first, one camera per row, live view as a bottom sheet */
+  @media (max-width: 600px) {
+    :host { height: auto; } .wrap { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 12px; }
+    .sum { grid-column: auto; grid-row: auto; order: -1; padding: 14px 14px 10px; } .evs { flex: none; max-height: 330px; overflow-y: auto; }
+    .sh h2 { font-size: 19px; } .si { --mdc-icon-size: 24px; }
+    .tile { flex: none; } .shot { flex: none; aspect-ratio: 16 / 9; }
+    .bar { padding: 10px 12px; gap: 10px; } .cico { width: 36px; height: 36px; border-radius: 11px; } .nm h3 { font-size: 16px; } .nm p { font-size: 12.5px; }
+    .live { padding: 8px 13px; font-size: 14px; }
+    .pill { font-size: 12px; padding: 4px 9px; }
+    .scrim { touch-action: none; }
+    .sheet { inset: auto 0 0 0; top: calc(env(safe-area-inset-top, 0px) + 24px); border-radius: 28px 28px 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .lh { padding: 14px 12px 10px 16px; flex-wrap: wrap; } .lh .nm h3 { font-size: 19px; }
+    .lb { display:flex; flex-direction:column; gap: 12px; padding: 0 12px 14px; overflow-y: auto; overscroll-behavior: contain; }
+    .vidbox { flex: none; border-radius: 16px; aspect-ratio: 16 / 9; } .side { flex: none; overflow: visible; }
+  }
 `;
 customElements.define("wp-security", WpSecurity);

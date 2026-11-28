@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.9.20";
+const WP_VERSION = "0.10.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1207,6 +1207,52 @@ const WP_CLIMATE_CSS = `
   .toast { position: fixed; left: 50%; bottom: 24px; transform: translate(-50%, 160%); opacity: 0; background: var(--wp-bad); color:#fff; padding: 14px 20px; border-radius: 14px; font-size: 17px; z-index: 40; transition: transform .3s; }
   .toast.show { transform: translate(-50%, 0); opacity: 1; }
   @media (max-width: 1100px) { .wrap { grid-template-columns: 1fr; } .sbody { grid-template-columns: 1fr; } .left { border-right: 0; } }
+  /* phone (iPhone dashboard): compact whole-home panel, one room per row, dialogs as bottom sheets */
+  @media (max-width: 600px) {
+    :host { height: auto; } .wrap { min-height: 0; gap: 12px; }
+    .home { padding: 16px; gap: 12px; } h2 { font-size: 21px; } .hhead p { font-size: 14px; } .pill { font-size: 13px; padding: 4px 10px; }
+    .big { flex-direction: row; align-items: baseline; gap: 10px; } .bt { font-size: 54px; letter-spacing: -2px; } .bt i { font-size: 30px; } .bl { font-size: 14px; }
+    .stats { gap: 8px; } .stats > div { padding: 9px 11px; flex-direction: row; align-items: center; gap: 8px; } .stats b { font-size: 17px; } .stats small { font-size: 13px; }
+    .allset { padding: 8px; border-radius: 16px; } .asv b { font-size: 28px; } .asv small { font-size: 13px; }
+    .round { width: 48px; height: 48px; } .round ha-icon { --mdc-icon-size: 24px; }
+    .allbtns { gap: 10px; } .bigbtn { height: 54px; font-size: 17px; border-radius: 16px; } .bigbtn ha-icon { --mdc-icon-size: 22px; }
+    .rowbtn { padding: 12px 14px; font-size: 16px; gap: 12px; border-radius: 16px; } .rowbtn small { font-size: 12.5px; } .rowbtn.sm { padding: 12px 14px; font-size: 15px; }
+    .duo { gap: 10px; }
+    .rooms { grid-template-columns: 1fr; grid-auto-rows: auto; gap: 12px; }
+    .room { padding: 14px 16px; gap: 6px; }
+    .ricon { --mdc-icon-size: 24px; } h3 { font-size: 19px; } .rname { gap: 9px; }
+    .toggle { width: 58px; height: 34px; } .toggle span { width: 28px; height: 28px; top: 3px; left: 3px; } .toggle.on span { transform: translateX(24px); }
+    .rbody { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px 14px; }
+    .rtemp { font-size: 46px; } .rtemp i { font-size: 26px; } .rmeta { font-size: 15px; } .rmeta ha-icon { --mdc-icon-size: 17px; }
+    .status { font-size: 15px; flex-basis: 100%; } .room.photo .status { font-size: 14px; flex-basis: auto; }
+    .rfoot { min-height: 50px; } .sp b { font-size: 26px; } .sp small { font-size: 12px; } .more { font-size: 15px; padding: 10px 0; }
+    .room.photo .round { width: 48px; height: 48px; }
+    .scrim { touch-action: none; }
+    .sheet { inset: auto 0 0 0; top: calc(env(safe-area-inset-top, 0px) + 36px); border-radius: 28px 28px 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
+    .sheet.anim { animation: wpcup .3s cubic-bezier(.2,.9,.3,1); } @keyframes wpcup { from { transform: translateY(45%); opacity: .2; } }
+    .sheet.small, .sheet.small.tsheet, .sheet.ssheet, .sheet.ssheet.wide { inset: auto 0 0 0; top: auto; left: 0; transform: none; width: auto; max-height: 90vh; max-height: 90dvh; display:flex; flex-direction:column; padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+    .sheet.small.anim { animation: wpcup .3s cubic-bezier(.2,.9,.3,1); }
+    header { padding: 14px 14px 12px 16px; } .sh-title { gap: 10px; } .sh-title > ha-icon { --mdc-icon-size: 26px; } .sh-title h2 { font-size: 20px; } .sh-title p { font-size: 13.5px; }
+    .x { width: 42px; height: 42px; } .x ha-icon { --mdc-icon-size: 22px; } .x.sm { width: 38px; height: 38px; }
+    .chips { padding: 10px 14px 0; gap: 6px; } .chip { padding: 7px 11px; font-size: 14px; gap: 5px; }
+    .sbody { overflow-y: auto; overscroll-behavior: contain; display:block; }
+    .left { padding: 14px 16px 6px; gap: 12px; } .dial { width: min(250px, 64vw); } .dc b { font-size: 54px; } .dc b i { font-size: 28px; } .dc b.offt { font-size: 32px; } .dc span { font-size: 14px; max-width: 150px; }
+    .round.lg { width: 54px; height: 54px; } .powerbtn { height: 54px; font-size: 17px; border-radius: 16px; max-width: none; } .powerbtn ha-icon { --mdc-icon-size: 22px; }
+    .timerline { font-size: 14px; gap: 8px; } .tbtn { padding: 10px 14px; font-size: 15px; border-radius: 12px; }
+    .right { padding: 8px 16px 20px; gap: 16px; overflow: visible; }
+    .grp h4 { font-size: 12.5px; margin-bottom: 8px; } .opts { grid-template-columns: repeat(auto-fill, minmax(60px, 1fr)); gap: 7px; }
+    .opt { min-height: 66px; font-size: 13px; border-radius: 14px; } .opt ha-icon { --mdc-icon-size: 24px; } .opt .vsvg { width: 26px; height: 26px; } .opt.sw { min-height: 52px; }
+    .note { font-size: 14px; }
+    .tq { font-size: 17px; margin: 14px 0 4px; } .wheels { margin: 0 12px; } .wi { font-size: 22px; } .wi.sel { font-size: 28px; }
+    .tgrid { grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 14px 16px 0; } .tbig { padding: 12px 4px; } .tbig b { font-size: 28px; } .tbig small { font-size: 13px; }
+    .tleft { padding: 18px 16px 2px; } .tleft b { font-size: 42px; } .tleft span { font-size: 15px; }
+    .sheet.small .bigbtn.wide { width: calc(100% - 32px); margin: 14px 16px 0; }
+    .slist { padding: 4px 14px; } .stx b { font-size: 16px; } .stx small { font-size: 13px; } .sic { width: 42px; height: 42px; } .sic ha-icon { --mdc-icon-size: 22px; }
+    .sfoot { padding: 0 14px 6px; } .sfoot .bigbtn.wide { height: 54px; }
+    .sform { grid-template-columns: 1fr; gap: 16px; padding: 12px 16px 16px; } .seg button { padding: 11px 6px; font-size: 15px; } .wds button { padding: 11px 0; font-size: 14px; }
+    .stemp b { font-size: 40px; } .ssum { font-size: 15px; } .scol .bigbtn.wide { height: 54px; }
+    .toast { bottom: calc(env(safe-area-inset-bottom, 0px) + 96px); font-size: 15px; }
+  }
 `;
 customElements.define("wp-climate", WpClimate);
 

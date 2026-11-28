@@ -109,6 +109,18 @@ const WPE_CSS = `
   .foot { margin-top: auto; display:flex; justify-content:space-between; align-items:flex-end; gap: 8px; padding-top: 9px; border-top: 1px solid var(--wp-border); font-size: 13px; }
   .foot small { display:block; color: var(--wp-muted); font-size: 12px; } .foot b { font-size: 16px; font-weight: 800; font-variant-numeric: tabular-nums; } .foot span { font-weight: 700; }
   .wsun { overflow: visible; } .wsun.dim { filter: grayscale(1) opacity(.6); } .wsun.glow { filter: drop-shadow(0 0 8px rgba(251,191,36,.7)); }
+  @media (max-width: 600px) {
+    :host { height: auto; } .wrap { height: auto; gap: 12px; grid-template-columns: minmax(0, 1fr) !important; grid-template-rows: none !important; }
+    .wrap > * { grid-column: auto !important; grid-row: auto !important; }
+    .panel { padding: 14px; } .pt h2 { font-size: 18px; } .pt p { font-size: 12.5px; white-space: normal; } .pt > svg.lu { --mdc-icon-size: 24px; }
+    .ph { flex-wrap: wrap; } .legend { justify-content: flex-start; font-size: 12px; gap: 3px 10px; }
+    .chart { flex: none; height: 210px; }
+    .tiles { grid-template-columns: 1fr 1fr; gap: 10px; } .tile { padding: 12px 12px 11px; min-height: 0; }
+    .ti { --mdc-icon-size: 26px; } svg.ti:not(.lu) { width: 26px; height: 26px; } .th { gap: 8px; } .th h4 { font-size: 13px; }
+    .big { font-size: 22px; } .big i { font-size: 14px; } .sub { font-size: 12px; } .vs { top: 40px; right: 10px; } .vs b { font-size: 12px; }
+    .bars { flex: none; height: 42px; } .foot b { font-size: 14px; } .split { font-size: 11.5px; flex-wrap: wrap; white-space: normal; }
+    .vs { position: static; align-self: flex-start; margin: -2px 0 0 34px; }
+  }
 `;
 
 /* ---------------- wp-energy ---------------- */
@@ -287,6 +299,10 @@ const WPE_ENERGY_CSS = `
   .dvbar em { position:absolute; top: 0; bottom: 0; width: 1px; background: var(--wp-card); opacity: .7; z-index: 1; }
   .big.g { color: ${WPE_C.exp}; }
   .unit { position:absolute; left: 0; top: -12px; font-size: 11px; color: var(--wp-faint); }
+  @media (max-width: 600px) {
+    .fbody, .dbody { flex: none; } .dlist { flex: none; grid-auto-rows: auto; gap: 9px; padding-top: 9px; }
+    .dvt span { font-size: 14px; }
+  }
 `;
 customElements.define("wp-energy", WpEnergy);
 
@@ -357,7 +373,7 @@ class WpSolar extends WpEnergyBase {
     const mx = Math.max(...vals.filter((v) => v != null), genT || 0, 1);
     set("days", dayIds.map((id, k) => {
       const d = wpeDay0(k), v = vals[k];
-      const name = k === 0 ? "Today" : k === 1 ? "Tomorrow" : d.toLocaleDateString("en-AU", { weekday: "short" });
+      const name = k === 0 ? "Today" : k === 1 ? (window.matchMedia?.("(max-width: 600px)").matches ? "Tmrw" : "Tomorrow") : d.toLocaleDateString("en-AU", { weekday: "short" });
       const date = d.toLocaleDateString("en-AU", { day: "numeric", month: "short" });
       const top = k === 0 ? Math.max(v || 0, genT || 0) : v;
       return `<div class="day ${k === 0 ? "today" : ""}" data-more="${$esc(id || "")}">
@@ -428,5 +444,11 @@ const WPE_SOLAR_CSS = `
   .tiles.mini { grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
   .mini .tile { justify-content: center; padding: 14px 16px; } .mini .big { font-size: 30px; } .mini .th h4 { font-size: 15px; } .mini .sub { font-size: 13.5px; } .mini .dl .big { font-size: 25px; letter-spacing: -.02em; } .mini .ti { --mdc-icon-size: 34px; } .mini svg.ti:not(.lu) { width: 34px; height: 34px; }
   .unit { position:absolute; left: 0; top: -12px; font-size: 11px; color: var(--wp-faint); }
+  @media (max-width: 600px) {
+    .kw b { font-size: 42px; } .kw span { font-size: 17px; } .gen .now { flex-wrap: wrap; }
+    .pimg { flex: none; height: 150px; margin: 10px -14px 0; } .pred b { font-size: 30px; }
+    .days { flex: none; height: 190px; gap: 5px; } .day .dv { font-size: 12px; } .day .dn { font-size: 12px; } .day small { font-size: 10px; } .col { max-width: 36px; }
+    .tiles.mini { grid-template-rows: auto; } .mini .big { font-size: 22px; } .mini .dl .big { font-size: 18px; } .mini .ti { --mdc-icon-size: 26px; } .mini svg.ti:not(.lu) { width: 26px; height: 26px; }
+  }
 `;
 customElements.define("wp-solar", WpSolar);

@@ -259,6 +259,19 @@ const WP_FLOW_CSS = `
   .side { flex: none; display:flex; flex-direction:column; align-items:flex-end; text-align: right; } .side b { display:flex; align-items:center; gap: 2px; font-size: 16px; font-weight: 800; } .side small { font-size: 13px; color: var(--wp-muted); white-space: nowrap; }
   .vs b { color: #2dd4bf; } .vs svg.lu { --mdc-icon-size: 16px; --lu-stroke: 2.6; }
   .bars { flex: 1; min-width: 0; width: 100%; height: 40px; display:block; }
+  /* phone (iPhone dashboard) */
+  @media (max-width: 600px) {
+    :host { height: auto; } .card { padding: 14px 14px 14px; gap: 10px; }
+    .ttl { gap: 10px; } .ttl > svg.hico { --mdc-icon-size: 26px; } h2 { font-size: 19px; white-space: nowrap; } header p { display: none; } header { align-items: center; }
+    .chips { gap: 5px; } .chip { padding: 4px 9px; font-size: 12px; gap: 5px; } .chip i { width: 7px; height: 7px; }
+    .scene { flex: none; height: 250px; min-height: 0; } .scene.photo { margin: 0 -14px; }
+    .lbl { gap: 4px; } .lbox { padding: 5px 9px; border-radius: 11px; } .lic { width: 34px; height: 34px; } .lic.grid svg { width: 30px; height: 30px; }
+    .lbl small { font-size: 11px; } .lbl b { font-size: 17px; } .lbl b i { font-size: 12px; } .lbl em { font-size: 11px; }
+    .tiles { grid-template-columns: 1fr 1fr; gap: 8px; } .tile { padding: 11px 12px 10px; gap: 8px; border-radius: 16px; }
+    .th { gap: 8px; } .ti { --mdc-icon-size: 26px; } .th h4 { font-size: 13px; } .th b { font-size: 21px; } .th b i { font-size: 14px; } .money { font-size: 12px; }
+    .tf.yr { gap: 8px; padding-top: 8px; } .ti2 { --mdc-icon-size: 22px; margin: 0; } .tf.yr small { font-size: 12px; } .tf.yr b { font-size: 17px; } .tf.yr b i { font-size: 12px; }
+    .side b { font-size: 14px; } .side small { font-size: 11px; } .bars { height: 32px; }
+  }
 `;
 customElements.define("wp-power-flow", WpPowerFlow);
 

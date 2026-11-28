@@ -197,5 +197,18 @@ const WPV_CSS = `
   .stats { flex:none; display:grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; } .stats.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .st { display:flex; flex-direction:column; padding: 10px 12px; border-radius: 14px; background: var(--wp-card-2); border: 1px solid var(--wp-border); min-width:0; }
   .st span { font-size: 12px; color: var(--wp-muted); font-weight: 600; } .st b { font-size: 18px; font-weight: 800; white-space:nowrap; } .st small { font-size: 11.5px; color: var(--wp-muted); }
+  /* phone (iPhone dashboard) */
+  @media (max-width: 600px) {
+    :host { height: auto; } .wrap { height: auto; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .panel { padding: 14px; } .pt h2 { font-size: 19px; } .pt p { font-size: 12.5px; } .ph { flex-wrap: wrap; } .chips { flex-wrap: wrap; }
+    .hero { flex: none; height: 150px; --mdc-icon-size: 70px; }
+    .soc { font-size: 50px; } .bat { gap: 14px; } .bt b { font-size: 15px; }
+    .grid { column-gap: 14px; } .cell { padding: 8px 2px; gap: 7px; } .cl { font-size: 13px; } .cell b { font-size: 13.5px; }
+    .btns { flex-wrap: wrap; } .b { flex: 1 1 40%; padding: 11px 8px; font-size: 14px; }
+    .tset { flex: 1 1 100%; justify-content: space-between; } .tset button { width: 44px; height: 40px; }
+    .rate { padding: 14px 16px; gap: 12px; margin-top: 14px; } .kw b, .evcc .kw b { font-size: 42px; } .evcc .rate { padding: 14px 16px; }
+    .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .st b, .evcc .st b { font-size: 16px; }
+  }
 `;
 customElements.define("wp-ev", WpEv);
