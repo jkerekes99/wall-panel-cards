@@ -82,7 +82,7 @@ const WP_LUCIDE = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.10.3";
+const WP_VERSION = "0.10.4";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -553,7 +553,8 @@ const MODES = {
   auto: { label: "Auto", icon: "mdi:sun-snowflake-variant", c: "auto" },
   off: { label: "Off", icon: "mdi:power", c: "off" },
 };
-const MODE_ORDER = ["heat", "cool", "dry", "fan_only", "heat_cool", "auto"];
+// modes offered by the controls (wall panel, phone, schedules): Auto is left out on purpose
+const MODE_ORDER = ["heat", "cool", "dry", "fan_only"];
 const ACTION = { heating: "Heating", cooling: "Cooling", drying: "Drying", fan: "Fan", idle: "Idle", off: "Off", defrosting: "Defrosting", preheating: "Pre-heating" };
 // semantic level -> raw option candidates, compared case/space-insensitively (see semNorm).
 // ProtoART firmware <3.6 (silent/med/superhigh, 1-5, maxleft), ProtoART 3.6+ (Silent, Super High,
@@ -734,9 +735,10 @@ class WpClimate extends HTMLElement {
   _schedDefaults() {
     const S = this._ssheet, idx = this._schedScope(), r0 = this._room(idx[0]);
     const t = new Date(Date.now() + 60 * 60e3); let h = t.getHours(), m = Math.ceil(t.getMinutes() / 5) * 5; if (m === 60) { m = 0; h = (h + 1) % 24; }
-    const mode = r0.on && ["heat", "cool", "dry", "fan_only", "heat_cool", "auto"].includes(r0.mode) ? r0.mode : (this._lastSeen || {})[r0.cfg.climate] || "heat";
+    const last = (this._lastSeen || {})[r0.cfg.climate];
+    const mode = r0.on && MODE_ORDER.includes(r0.mode) ? r0.mode : MODE_ORDER.includes(last) ? last : "heat";
     return { when: "once", day: "today", wd: new Set(["mon", "tue", "wed", "thu", "fri", "sat", "sun"]), h: (h % 12 || 12) - 1, m: m / 5, p: h >= 12 ? 1 : 0,
-      act: "on", mode, temp: r0.target ?? 21, step: Math.max(...idx.map((j) => this._room(j).step || 1)), rooms: new Set(idx) };
+      act: "on", mode, fan: null, temp: r0.target ?? 21, step: Math.max(...idx.map((j) => this._room(j).step || 1)), rooms: new Set(idx) };
   }
   _schedTime(f) { const h12 = f.h + 1, hh = (h12 % 12) + (f.p ? 12 : 0); return { hh, mm: f.m * 5, label: `${h12}:${String(f.m * 5).padStart(2, "0")} ${f.p ? "pm" : "am"}` }; }
   _updSched() {
@@ -745,7 +747,8 @@ class WpClimate extends HTMLElement {
   }
   _schedSummary(f) {
     const t = this._schedTime(f), DAYS = { mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat", sun: "Sun" };
-    const what = f.act === "off" ? "Turn off" : `${MODES[f.mode]?.label || f.mode}${["heat", "cool", "heat_cool", "auto"].includes(f.mode) ? ` ${fmtT(f.temp, f.step)}°` : ""}`;
+    const fanL = f.fan ? FAN_SEM.find((x) => x[0] === f.fan)?.[1] : null;
+    const what = f.act === "off" ? "Turn off" : `${MODES[f.mode]?.label || f.mode}${["heat", "cool", "heat_cool", "auto"].includes(f.mode) ? ` ${fmtT(f.temp, f.step)}°` : ""}${fanL ? ` · fan ${fanL.toLowerCase()}` : ""}`;
     const when = f.when === "once" ? (f.day === "today" ? "today" : "tomorrow") : f.wd.size === 7 ? "every day" : [...f.wd].map((k) => DAYS[k]).join(", ") || "no days picked";
     return `<b>${$esc(what)}</b> at <b>${t.label}</b> ${$esc(when)}`;
   }
@@ -757,11 +760,14 @@ class WpClimate extends HTMLElement {
     const data = { timeslots: [{ start, actions: idx.flatMap((j) => {
       const eid = rooms[j].climate, tgt = rooms[j].target_entity;
       if (f.act === "off") return [{ service: "climate.turn_off", entity_id: eid }];
+      // fan speed (optional) goes after the mode so the unit is already on; each room gets its own name for that speed
+      const rawFan = f.fan ? semFor(this._hass.states[eid]?.attributes.fan_modes || [], FAN_SEM, f.fan) : null;
+      const fan = rawFan ? [{ service: "climate.set_fan_mode", entity_id: eid, service_data: { fan_mode: rawFan } }] : [];
       if (["heat", "cool", "heat_cool", "auto"].includes(f.mode)) {
-        return tgt ? [{ service: "input_number.set_value", entity_id: tgt, service_data: { value: f.temp } }, { service: "climate.set_hvac_mode", entity_id: eid, service_data: { hvac_mode: f.mode } }]
-          : [{ service: "climate.set_temperature", entity_id: eid, service_data: { hvac_mode: f.mode, temperature: f.temp } }];
+        return [...(tgt ? [{ service: "input_number.set_value", entity_id: tgt, service_data: { value: f.temp } }, { service: "climate.set_hvac_mode", entity_id: eid, service_data: { hvac_mode: f.mode } }]
+          : [{ service: "climate.set_temperature", entity_id: eid, service_data: { hvac_mode: f.mode, temperature: f.temp } }]), ...fan];
       }
-      return [{ service: "climate.set_hvac_mode", entity_id: eid, service_data: { hvac_mode: f.mode } }];
+      return [{ service: "climate.set_hvac_mode", entity_id: eid, service_data: { hvac_mode: f.mode } }, ...fan];
     }) }] };
     if (f.when === "once") {
       const d = new Date(); if (f.day === "tomorrow") d.setDate(d.getDate() + 1);
@@ -793,7 +799,9 @@ class WpClimate extends HTMLElement {
         const [hh, mm] = (ts.start || "00:00").split(":").map(Number);
         const tl = `${hh % 12 || 12}:${String(mm).padStart(2, "0")} ${hh >= 12 ? "pm" : "am"}`;
         const md = a.service === "climate.turn_off" ? null : a.service_data?.hvac_mode;
-        const what = !md ? "Turn off" : `${MODES[md]?.label || md}${tval != null ? ` ${tval}°` : ""}`;
+        const fa = acts.find((x) => x.service === "climate.set_fan_mode"), fk = fa ? semKeyOf(fa.service_data?.fan_mode, FAN_SEM) : null;
+        const fl = fk ? FAN_SEM.find((x) => x[0] === fk)?.[1] : fa?.service_data?.fan_mode;
+        const what = !md ? "Turn off" : `${MODES[md]?.label || md}${tval != null ? ` ${tval}°` : ""}${fl ? ` · fan ${String(fl).toLowerCase()}` : ""}`;
         const once = it.repeat_type === "single";
         const day = once ? (() => { const d = new Date(`${it.start_date}T00:00:00`), t0 = new Date(); t0.setHours(0, 0, 0, 0); const diff = Math.round((d - t0) / 864e5); return diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }); })()
           : it.weekdays?.includes("daily") ? "Every day" : (it.weekdays || []).map((k) => DAYS[k] || k).join(", ");
@@ -811,8 +819,8 @@ class WpClimate extends HTMLElement {
         <div class="sfoot"><button class="bigbtn on wide" data-act="sadd">${icon("mdi:plus")}Add schedule</button></div></div>`;
     }
     const f = S.f, idx = [...f.rooms].length ? [...f.rooms] : scopeIdx;
-    const modes = MODE_ORDER.filter((m) => idx.some((j) => (this._room(j).a.hvac_modes || []).includes(m)))
-      .filter((m, k, arr) => arr.findIndex((x) => MODES[x].label === MODES[m].label) === k);   // heat_cool and auto both read "Auto"
+    const modes = MODE_ORDER.filter((m) => idx.some((j) => (this._room(j).a.hvac_modes || []).includes(m)));
+    const fans = semOptions([...new Set(idx.flatMap((j) => this._room(j).a.fan_modes || []))], FAN_SEM);
     const showT = f.act === "on" && ["heat", "cool", "heat_cool", "auto"].includes(f.mode);
     const seg = (act, opts, cur) => `<div class="seg">${opts.map(([k, l]) => `<button class="${cur === k ? "on" : ""}" data-act="${act}" data-k="${k}">${l}</button>`).join("")}</div>`;
     const col = (w, labels) => `<div class="wheel" data-store="s" data-w="${w}">${labels.map((l, k) => `<div class="wi" data-v="${k}">${l}</div>`).join("")}</div>`;
@@ -829,7 +837,8 @@ class WpClimate extends HTMLElement {
         <div class="scol">
           <h4>Do</h4>${seg("sact", [["on", "Turn on"], ["off", "Turn off"]], f.act)}
           ${f.act === "on" ? `<div class="opts smodes">${modes.map((m) => `<button class="opt ${f.mode === m ? "on" : ""} m-${MODES[m].c}" data-act="smode" data-k="${m}">${icon(MODES[m].icon)}<span>${MODES[m].label}</span></button>`).join("")}</div>
-            ${showT ? `<div class="stemp"><button class="round" data-act="stminus">${icon("mdi:minus")}</button><b>${fmtT(f.temp, f.step)}<i>°</i></b><button class="round" data-act="stplus">${icon("mdi:plus")}</button></div>` : ""}` : `<p class="note">${icon("mdi:power-off")}The air conditioning will be switched off.</p>`}
+            ${showT ? `<div class="stemp"><button class="round" data-act="stminus">${icon("mdi:minus")}</button><b>${fmtT(f.temp, f.step)}<i>°</i></b><button class="round" data-act="stplus">${icon("mdi:plus")}</button></div>` : ""}
+            ${fans.length ? `<h4>Fan speed</h4><div class="sfans">${[{ key: "", label: "Keep" }, ...fans].map((o) => `<button class="${(f.fan || "") === o.key ? "on" : ""}" data-act="sfan" data-k="${o.key}">${o.label}</button>`).join("")}</div>` : ""}` : `<p class="note">${icon("mdi:power-off")}The air conditioning will be switched off.</p>`}
           <p class="ssum">${this._schedSummary(f)}</p>
           <button class="bigbtn on wide" data-act="ssave">${icon("mdi:content-save-outline")}Save schedule</button>
         </div>
@@ -1116,6 +1125,7 @@ class WpClimate extends HTMLElement {
         case "swd": { const w = this._ssheet.f.wd; w.has(k) ? w.delete(k) : w.add(k); this._render(); break; }
         case "sact": this._ssheet.f.act = k; this._render(); break;
         case "smode": this._ssheet.f.mode = k; this._render(); break;
+        case "sfan": this._ssheet.f.fan = k || null; this._render(); break;
         case "stminus": case "stplus": { const f = this._ssheet.f; f.temp = Math.max(16, Math.min(30, f.temp + (d.act === "stplus" ? 1 : -1) * f.step)); this._render(); break; }
         case "sroom": { const r = this._ssheet.f.rooms; r.has(i) ? r.delete(i) : r.add(i); this._render(); break; }
         case "ssave": this._saveSched(); break;
@@ -1279,6 +1289,7 @@ const WP_CLIMATE_CSS = `
   .wds button { all: unset; cursor: pointer; text-align: center; padding: 14px 0; border-radius: 14px; border: 1px solid var(--wp-border); background: var(--wp-card-2); font-weight: 700; font-size: 17px; color: var(--wp-muted); }
   .wds button.on { border-color: var(--wp-accent); color: var(--wp-text); background: color-mix(in srgb, var(--wp-accent) 22%, var(--wp-card-2)); }
   .smodes { grid-template-columns: repeat(auto-fit, minmax(78px, 1fr)); } .smodes .opt { min-height: 74px; }
+  .sfans { display:flex; flex-wrap: wrap; gap: 6px; } .sfans button { all: unset; cursor: pointer; padding: 9px 13px; border-radius: 999px; font-size: 15px; font-weight: 700; background: var(--wp-card-2); border: 1px solid var(--wp-border); color: var(--wp-text); } .sfans button.on { background: var(--wp-accent); border-color: var(--wp-accent); color: #fff; }
   .stemp { display:flex; align-items:center; justify-content:center; gap: 26px; } .stemp b { font-size: 52px; font-weight: 700; min-width: 110px; text-align: center; } .stemp b i { font-style: normal; font-size: 26px; color: var(--wp-muted); }
   .ssum { margin: 2px 0 0; font-size: 18px; color: var(--wp-muted); } .ssum b { color: var(--wp-text); }
   .scol .bigbtn.wide { margin-top: auto; height: 68px; }
