@@ -420,7 +420,7 @@ const WPS_CSS = `
   /* phone (iPhone dashboard): summary first, one camera per row, live view as a bottom sheet */
   @media (max-width: 600px) {
     :host { height: auto; } .wrap { height: auto; grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 12px; }
-    .sum { grid-column: auto; grid-row: auto; order: -1; padding: 14px 14px 10px; } .evs { flex: none; max-height: 330px; overflow-y: auto; }
+    .sum { grid-column: auto; grid-row: auto; padding: 14px 14px 10px; } .evs { flex: none; max-height: 330px; overflow-y: auto; }
     .sh h2 { font-size: 19px; } .si { --mdc-icon-size: 24px; }
     .tile { flex: none; } .shot { flex: none; aspect-ratio: 16 / 9; }
     .bar { padding: 10px 12px; gap: 10px; } .cico { width: 36px; height: 36px; border-radius: 11px; } .nm h3 { font-size: 16px; } .nm p { font-size: 12.5px; }

@@ -190,13 +190,13 @@ class WpmHome extends WpBase {
     const ids = [c.theme_entity, ...(c.people || []).map((p) => p.entity)];
     const e = t.energy || {}, cl = t.climate || {}, s = t.security || {}, car = t.cars || {};
     ids.push(e.solar, e.home, e.grid_import, e.grid_export, cl.temperature, ...(cl.rooms || []), s.doors, s.windows, ...(s.cameras || []), ...(s.motion || []),
-      car.battery, car.range, car.charging, car.plugged, car.charger_power, car.lock);
+      car.battery, car.range, car.charging, car.plugged, car.charger_power, car.lock, c.garage?.entity);
     this._model().forEach((r) => ids.push(r.temperature, r.humidity, r.climate, r.target_entity, ...r.ids,
       ...(r.blankets || []).flatMap((b) => [b.power, b.body, b.feet, b.timer, ...(b.remaining || [])]),
       ...(r.media || []).map((m) => m.entity), ...(r.timers || []).flatMap((t) => [t.entity, t.timer])));
     return ids;
   }
-  _extraSig() { return `|${Math.floor(Date.now() / 60000)}|${this._open ?? ""}|${this._pmI ?? ""}|${this._remote ?? ""}`; }
+  _extraSig() { return `|${Math.floor(Date.now() / 60000)}|${this._open ?? ""}|${this._pmI ?? ""}|${this._remote ?? ""}|${this._arm?.id || ""}`; }
   /* rooms: lights/fans/openings found from the area(s), plus include / minus exclude */
   _model() {
     const h = this._hass, c = this._config;
@@ -257,7 +257,7 @@ class WpmHome extends WpBase {
       r.addEventListener("pointerdown", (e) => { if (e.target.closest("input[type=range]")) this._dragging = true; });
       window.addEventListener("pointerup", () => { if (this._dragging) { this._dragging = false; setTimeout(() => this._renderSheet(), 400); } });
     }
-    const html = `<div class="home">${this._tilesHtml()}${this._peopleHtml()}${this._roomsHtml()}</div>`;
+    const html = `<div class="home">${this._tilesHtml()}${this._garageHtml()}${this._peopleHtml()}${this._roomsHtml()}</div>`;
     if (html !== this._lastHtml) { this._lastHtml = html; this._main.innerHTML = html; }
     this._renderSheet();
     if (this._pmI != null) this._pmUpdate();
@@ -307,6 +307,32 @@ class WpmHome extends WpBase {
         `<div class="soc ${chg ? "chg" : ""}"><i style="width:${Math.max(0, Math.min(100, soc || 0))}%;background:${col}"></i></div>`));
     }
     return out.length ? `<div class="tiles">${out.join("")}</div>` : "";
+  }
+  /* ---------- garage door (two taps to open or close) ---------- */
+  _coverInfo(id) {
+    const e = this._hass.states[id]; if (!e) return null;
+    const st = e.state, moving = st === "opening" || st === "closing", open = st !== "closed";
+    const arm = this._arm && this._arm.id === id && this._arm.until > Date.now();
+    const label = { open: "Open", closed: "Closed", opening: "Opening…", closing: "Closing…" }[st] || (wpmBad(e) ? "Unavailable" : st);
+    const act = open && !moving ? "close" : st === "closed" ? "open" : null;
+    return { e, st, moving, open, arm, label, act, obst: e.attributes["obstruction-detected"] === true };
+  }
+  _coverBtn(id, f) {
+    if (!f.act) return `<button class="gbtn busy" disabled>${icon("mdi:loading", "spin")}${f.label}</button>`;
+    return `<button class="gbtn ${f.act} ${f.arm ? "arm" : ""}" data-cover="${$esc(id)}|${f.act}">${icon(f.act === "open" ? "mdi:arrow-up-bold" : "mdi:arrow-down-bold")}${f.arm ? `Tap again to ${f.act}` : f.act === "open" ? "Open" : "Close"}</button>`;
+  }
+  _garageHtml() {
+    const g = this._config.garage; if (!g?.entity) return "";
+    const f = this._coverInfo(g.entity); if (!f) return "";
+    const cls = f.moving ? "mv" : f.open ? "open" : "shut";
+    return `<div class="garage ${cls}"><button class="gi" data-more="${$esc(g.entity)}">${icon(f.open ? "mdi:garage-open-variant" : "mdi:garage-variant")}</button>
+      <button class="gt" data-more="${$esc(g.entity)}"><b>${$esc(g.name || "Garage door")}</b><small>${f.label}${f.moving ? "" : ` · ${ago(f.e.last_changed)}`}${f.obst ? ` · <span class="bad">Obstruction</span>` : ""}</small></button>
+      ${this._coverBtn(g.entity, f)}</div>`;
+  }
+  _coverRow(id, name) {
+    const f = this._coverInfo(id); if (!f) return "";
+    return `<div class="row cv ${f.open ? "on" : ""}"><div class="rr"><button class="rico" data-more="${$esc(id)}">${icon(f.open ? "mdi:garage-open-variant" : "mdi:garage-variant")}</button>
+      <button class="rtx" data-more="${$esc(id)}"><b>${$esc(name)}</b><small>${f.label}${f.moving ? "" : ` · ${ago(f.e.last_changed)}`}</small></button>${this._coverBtn(id, f)}</div></div>`;
   }
   /* ---------- people ---------- */
   _where(s) { return s.state === "home" ? "Home" : s.state === "not_home" ? "Away" : s.state; }
@@ -402,13 +428,14 @@ class WpmHome extends WpBase {
     const devices = sec("Devices", [...s.fans.map((id) => tglRow(id, "mdi:fan")), ...s.switches.map((id) => tglRow(id, "mdi:power-socket-au"))].join(""));
     const stRow = (id, ic, txt, cls) => `<button class="row st ${cls}" data-more="${$esc(id)}"><div class="rr"><span class="rico">${icon(ic)}</span>
       <span class="rtx"><b>${$esc(this._name(id, r))}</b></span><span class="sv">${txt}</span></div></button>`;
-    const covers = s.covers.map((id) => { const e = st(id), open = e.state !== "closed"; return stRow(id, open ? "mdi:garage-open-variant" : "mdi:garage-variant", open ? `Open · ${ago(e.last_changed)}` : "Closed", open ? "warn" : "ok"); });
+    const covers = s.covers.map((id) => this._coverRow(id, this._name(id, r)));
     const opens = s.openings.map((id) => { const e = st(id), open = e.state === "on", win = e.attributes.device_class === "window";
       return stRow(id, win ? (open ? "mdi:window-open-variant" : "mdi:window-closed-variant") : open ? "mdi:door-open" : "mdi:door-closed", open ? `Open · ${ago(e.last_changed)}` : "Closed", open ? "warn" : "ok"); });
     const leaks = s.leaks.map((id) => { const wet = st(id).state === "on"; return stRow(id, wet ? "mdi:water-alert" : "mdi:water-check-outline", wet ? "Leak!" : "Dry", wet ? "bad" : "ok"); });
     const mot = s.motion.map((id) => { const e = st(id), on = e.state === "on"; return stRow(id, on ? "mdi:motion-sensor" : "mdi:motion-sensor-off", on ? "Detected" : `Clear · ${ago(e.last_changed)}`, on ? "hot" : ""); });
-    const sensors = sec("Doors, windows & sensors", [...covers, ...opens, ...leaks, ...mot].join(""));
-    const body = `${clim}${this._mediaHtml(r)}${lights}${this._blanketsHtml(r)}${this._timersHtml(r)}${devices}${sensors}` || `<p class="none">Nothing to control in this room.</p>`;
+    const sensors = sec("Doors, windows & sensors", [...opens, ...leaks, ...mot].join(""));
+    const doors = sec("Garage", covers.join(""));
+    const body = `${clim}${this._mediaHtml(r)}${doors}${lights}${this._blanketsHtml(r)}${this._timersHtml(r)}${devices}${sensors}` || `<p class="none">Nothing to control in this room.</p>`;
     return [head, body];
   }
   /* ---------- room extras: TV, electric blankets, timer-driven switches ---------- */
@@ -552,6 +579,13 @@ class WpmHome extends WpBase {
       const r = this._model()[+el.dataset.ac], s = this._roomState(r);
       el.classList.toggle("on", !s.acOn);
       this._call("climate", s.acOn ? "turn_off" : "turn_on", { entity_id: r.climate }); return;
+    }
+    if ((el = t("[data-cover]"))) {
+      const [id, act] = el.dataset.cover.split("|");
+      if (this._arm && this._arm.id === id && this._arm.until > Date.now()) {
+        this._arm = null; this._call("cover", act === "open" ? "open_cover" : "close_cover", { entity_id: id });
+      } else { this._arm = { id, until: Date.now() + 4000 }; clearTimeout(this._armT); this._armT = setTimeout(() => { this._arm = null; this._sig = null; this._render(); }, 4100); }
+      this._sig = null; this._render(); return;
     }
     if ((el = t("[data-mp]"))) {
       const [id, svc] = el.dataset.mp.split("|"), a = this._hass.states[id]?.attributes || {};
@@ -753,5 +787,17 @@ const WPM_HOME_CSS = `
   :host .row.tmr .rico { color: var(--tc); } :host .row.tmr.on .rico { color: var(--tc); background: color-mix(in srgb, var(--tc) 18%, transparent); border-color: transparent; }
   .row.tmr .sw.on { background: var(--tc); } .row.tmr.on .rtx small { color: var(--tc); font-weight: 700; font-variant-numeric: tabular-nums; }
   .tbar { height: 5px; margin: 8px 0 2px 48px; border-radius: 99px; background: var(--wp-track); overflow: hidden; } .tbar i { display:block; height: 100%; border-radius: 99px; background: var(--tc); transition: width 1s linear; }
+  /* garage door */
+  .garage { display:flex; align-items:center; gap: 12px; padding: 10px 10px 10px 12px; background: var(--wp-card); border: 1px solid var(--wp-border); border-radius: var(--wp-radius); box-shadow: var(--wp-shadow); }
+  .gi, .gt { all: unset; cursor: pointer; } .gi { flex: none; width: 42px; height: 42px; border-radius: 13px; display:grid; place-items:center; --mdc-icon-size: 24px; color: #22c55e; background: color-mix(in srgb, #22c55e 15%, transparent); }
+  .garage.open .gi { color: #f59e0b; background: color-mix(in srgb, #f59e0b 18%, transparent); } .garage.mv .gi { color: var(--wp-accent); background: color-mix(in srgb, var(--wp-accent) 16%, transparent); }
+  .gt { flex: 1; min-width: 0; display:flex; flex-direction:column; } .gt b { font-size: 16.5px; } .gt small { font-size: 13px; color: var(--wp-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .garage.open .gt small { color: #f59e0b; font-weight: 700; } .gt .bad, .rtx .bad { color: var(--wp-bad); font-weight: 700; }
+  .gbtn { all: unset; box-sizing: border-box; cursor: pointer; flex: none; display:inline-flex; align-items:center; justify-content:center; gap: 6px; min-width: 96px; height: 42px; padding: 0 14px; border-radius: 13px; font-size: 14.5px; font-weight: 800; --mdc-icon-size: 18px;
+    background: var(--wp-card-2); border: 1px solid var(--wp-border); color: var(--wp-text); transition: background .2s, color .2s; }
+  .gbtn.arm { color: #fff; border-color: transparent; background: #f59e0b; box-shadow: 0 0 16px rgba(245,158,11,.45); }
+  .gbtn.close.arm { background: var(--wp-accent); box-shadow: 0 0 16px rgba(59,130,246,.45); }
+  .gbtn.busy { color: var(--wp-muted); cursor: default; } .gbtn .spin { animation: wpmspin 1s linear infinite; } @keyframes wpmspin { to { transform: rotate(360deg); } }
+  .row.cv.on .rico { color: #f59e0b; } .row.cv .gbtn { min-width: 86px; height: 38px; }
 `;
 customElements.define("wpm-home", WpmHome);
