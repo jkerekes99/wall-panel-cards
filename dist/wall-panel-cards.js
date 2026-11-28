@@ -82,7 +82,7 @@ const WP_LUCIDE = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.9.18";
+const WP_VERSION = "0.9.19";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1659,15 +1659,12 @@ class WpSide extends WpBase {
     const sum = onR.length ? `${onR.length} room${onR.length > 1 ? "s" : ""} ${modes.length === 1 ? ({ heat: "heating", cool: "cooling", dry: "drying", fan_only: "on fan" }[modes[0]] || "on") : "on"}` : "All rooms off";
     const hw = c.hot_water || {};
     const hwT = num(h.states[hw.temperature]?.state), hwMode = h.states[hw.mode]?.state, hwOn = h.states[hw.switch]?.state === "on", hwP = num(h.states[hw.power]?.state);
-    // tile: icon + title on one line (short title when the tile is narrow), then the figure with its status to the right
-    const tile = (cls, ic, full, short, val, unit, status) => `<div class="ct ${cls}"><div class="cth">${ic}<h4><span class="tl">${full}</span><span class="ts">${short}</span></h4></div><div class="ctv"><b>${val}<i>${unit}</i></b>${status ? `<small>${status}</small>` : ""}</div></div>`;
     return `<section class="card clim" data-go="${c.climate_path || ""}">
       <header><div class="ttl">${icon("lu:thermometer")}<h2>${$esc(c.climate_title || "Climate & Heat Pumps")}</h2></div>${icon("mdi:chevron-right", "chev")}</header>
       ${c.heat_pump_image ? `<div class="hp ${c.heat_pump_style === "photo" ? "photo" : ""}" style="${c.heat_pump_height ? `height:${+c.heat_pump_height}px;` : ""}${c.heat_pump_aspect ? `--hp-ar:${+c.heat_pump_aspect};` : ""}"><img src="${$esc(c.heat_pump_image)}" alt=""></div>` : ""}
-      <div class="cl-top ${c.house_humidity && c.hot_water ? "three" : ""}">
-        ${tile("", icon("lu:thermometer", "cti h"), "House Temperature", "House Temp", fmt1(houseT), " °C", sum)}
-        ${c.house_humidity ? tile("", icon("mdi:water-percent", "cti hu"), "House Humidity", "Humidity", houseH == null ? "–" : Math.round(houseH), " %", "") : ""}
-        ${c.hot_water ? tile(`hw ${hwOn ? "run" : ""}`, icon("lu:droplet", "cti w"), "Hot Water Temperature", "Hot Water Temp", hwT == null ? "–" : Math.round(hwT), " °C", hwOn ? `Heating${hwP > 20 ? ` · ${(hwP / 1000).toFixed(1)} kW` : ""}` : "Idle") : ""}
+      <div class="cl-top">
+        <div class="ct">${icon("lu:thermometer", "cti h")}<div><h4>House Temperature</h4><b>${fmt1(houseT)}<i> °C</i>${houseH != null ? `<span class="hhum">${icon("mdi:water-percent")}${Math.round(houseH)}%</span>` : ""}</b><small>${sum}</small></div></div>
+        ${c.hot_water ? `<div class="ct hw ${hwOn ? "run" : ""}">${icon("lu:droplet", "cti w")}<div><h4>Hot Water Temperature</h4><b>${hwT == null ? "–" : Math.round(hwT)}<i> °C</i></b><small>${hwOn ? `Heating${hwP > 20 ? ` · ${(hwP / 1000).toFixed(1)} kW` : ""}` : "Idle"}</small></div></div>` : ""}
       </div>
       <div class="rlist">${rooms.map((x) => { const m = x.on ? MODES[x.mode]?.c || "auto" : "off"; return `<div class="rrow m-${m} ${c.room_humidity ? "wh" : ""}"><i class="dot"></i><span class="rn">${$esc(x.r.name)}</span><span class="rt">${fmt1(x.cur)}°</span>${c.room_humidity ? `<span class="rh">${x.hum != null ? `${icon("mdi:water-percent")}${Math.round(x.hum)}%` : ""}</span>` : ""}<span class="rs">${x.on ? `${MODES[x.mode]?.label || x.mode}${x.target != null && (["heat", "cool", "heat_cool", "auto"].includes(x.mode) || (x.mode === "dry" && x.r.target_entity)) ? ` ${x.target}°` : ""}` : "Off"}</span></div>`; }).join("")}</div>
     </section>`;
@@ -1754,17 +1751,17 @@ const WP_SIDE_CSS = `
   .hp.photo img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 38%; filter: none;
     -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent); mask-image: linear-gradient(to bottom, #000 82%, transparent); }
   .clim:has(.hp.photo) { padding-top: 14px; } .clim:has(.hp.photo) .rrow { padding: 3px 4px; font-size: 17px; } .clim:has(.hp.photo) .rs { font-size: 15px; }
-  .clim:has(.hp.photo) { gap: 10px; } .clim:has(.hp.photo) .ct { padding: 10px 12px; }
-  .cl-top { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; } .cl-top.three { grid-template-columns: minmax(0, 1.38fr) minmax(0, .92fr) minmax(0, 1.28fr); gap: 8px; } .cl-top.three .ct { padding: 10px; } .cti.hu { color: #38bdf8; }
-  .ct { display:flex; flex-direction:column; gap: 4px; min-width: 0; background: var(--wp-card-2); border:1px solid var(--wp-border); border-radius: 16px; padding: 10px 12px; container-type: inline-size; }
-  .cth { display:flex; align-items:center; gap: 6px; min-width: 0; } .ct h4 { margin: 0; font-size: 14px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } .ct .ts { display:none; } .ctv { display:flex; align-items:center; column-gap: 8px; min-width: 0; }
-  .cti { --mdc-icon-size: 24px; --lu-stroke: 1.9; flex: none; } .cti.h { color: var(--wp-heat); } .cti.w { color: #ef4444; }
+  .clim:has(.hp.photo) { gap: 10px; } .clim:has(.hp.photo) .ct { padding: 10px 12px; } .clim:has(.hp.photo) .ct b { font-size: 30px; }
+  .cl-top { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .ct { display:flex; align-items:flex-start; gap: 8px; min-width: 0; background: var(--wp-card-2); border:1px solid var(--wp-border); border-radius: 16px; padding: 12px 12px; }
+  .ct > div { min-width: 0; } .ct h4 { margin: 2px 0 0; font-size: 14px; font-weight: 700; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cti { --mdc-icon-size: 30px; --lu-stroke: 1.8; flex: none; margin-top: 2px; } .cti.h { color: var(--wp-heat); } .cti.w { color: #ef4444; }
   .mini { display:flex; align-items:center; gap: 6px; color: var(--wp-muted); font-size: 15px; } .mini ha-icon { --mdc-icon-size: 20px; color: var(--wp-heat); }
-  .hw .mini ha-icon { color: #38bdf8; } .ct b { display:block; flex: none; font-size: 40px; font-weight: 800; line-height: 1.1; white-space: nowrap; letter-spacing: -.02em; } .ct b i { font-style: normal; font-size: 19px; font-weight: 700; letter-spacing: 0; }
-  .ct small { display:-webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; flex: 1 1 0; min-width: 0; color: var(--wp-muted); font-size: 13px; font-weight: 600; line-height: 1.2; } .hw.run small { color: #ef4444; font-weight: 700; } @container (max-width: 190px) { .ct b { font-size: 34px; } .ct b i { font-size: 16px; } .ctv { column-gap: 5px; } .ct small { font-size: 12px; } } @container (max-width: 160px) { .ct .tl { display:none; } .ct .ts { display:inline; } .ct h4 { font-size: 13px; } .cth { gap: 4px; } .cth .cti { --mdc-icon-size: 22px; } } @container (max-width: 200px) { .ct.hw .tl { display:none; } .ct.hw .ts { display:inline; } }
+  .hw .mini ha-icon { color: #38bdf8; } .ct b { display:block; font-size: 32px; font-weight: 800; line-height: 1.15; white-space: nowrap; } .ct b i { font-style: normal; font-size: 22px; font-weight: 700; }
+  .ct small { display:block; color: var(--wp-muted); font-size: 14px; font-weight: 600; } .hw.run small { color: #ef4444; font-weight: 700; }
   .rlist { display:flex; flex-direction:column; gap: 2px; flex: 1; justify-content: space-evenly; }
   .rrow { display:grid; grid-template-columns: 14px 1fr auto auto; align-items:center; gap: 10px; padding: 7px 4px; font-size: 18px; border-bottom: 1px solid var(--wp-border); } .rrow:last-child { border-bottom: 0; } .rrow.wh { grid-template-columns: 14px 1fr auto auto auto; }
-  .rrow .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mc); } .rn { font-weight: 600; } .rt { font-weight: 700; } .rh { display:inline-flex; align-items:center; gap: 1px; color: var(--wp-muted); font-weight: 600; font-size: 15px; min-width: 52px; } .rh ha-icon { --mdc-icon-size: 16px; color: #38bdf8; } .hhum { display:inline-flex; align-items:center; gap: 2px; margin-left: 10px; font-size: 19px; font-weight: 700; color: var(--wp-muted); vertical-align: middle; } .hhum ha-icon { --mdc-icon-size: 20px; color: #38bdf8; } .rs { color: var(--mc); font-weight: 600; min-width: 80px; text-align: right; font-size: 16px; } .m-off .rs { color: var(--wp-muted); }
+  .rrow .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--mc); } .rn { font-weight: 600; } .rt { font-weight: 700; } .rh { display:inline-flex; align-items:center; gap: 1px; color: var(--wp-muted); font-weight: 600; font-size: 15px; min-width: 52px; } .rh ha-icon { --mdc-icon-size: 16px; color: #38bdf8; } .hhum { display:inline-flex; align-items:center; gap: 1px; margin-left: 8px; font-size: 17px; font-weight: 700; color: var(--wp-muted); vertical-align: middle; } .hhum ha-icon { --mdc-icon-size: 18px; color: #38bdf8; } .rs { color: var(--mc); font-weight: 600; min-width: 80px; text-align: right; font-size: 16px; } .m-off .rs { color: var(--wp-muted); }
   .people { display:grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: var(--wp-gap); }
   .person { all: unset; box-sizing:border-box; min-width: 0; cursor:pointer; display:flex; align-items:center; gap: 11px; padding: 12px 14px; position: relative; background: var(--wp-card); border:1px solid var(--wp-border); border-radius: var(--wp-radius); box-shadow: var(--wp-shadow); }
   .av { position: relative; width: 48px; height: 48px; flex:none; border-radius: 50%; background: var(--wp-card-2); display:grid; place-items:center; }
