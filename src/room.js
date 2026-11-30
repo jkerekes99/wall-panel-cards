@@ -204,7 +204,7 @@ class WpRoomPanel extends HTMLElement {
   }
   _sheetHtml(r, mc) {
     const fan = this._sheet === "fan";
-    const opts = fan ? semOptions(r.a.fan_modes, FAN_SEM) : semOptions(r.a.swing_modes, VANE_SEM);
+    const opts = fan ? semOptions(r.a.fan_modes, FAN_SEM) : dirOptions(r.a.swing_modes, VANE_SEM);
     const cur = fan ? semKeyOf(r.fan, FAN_SEM) : semKeyOf(r.swing, VANE_SEM);
     return `<div class="scrim" data-act="close"></div>
       <div class="sheet m-${mc}">

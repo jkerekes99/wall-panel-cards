@@ -82,7 +82,7 @@ const WP_LUCIDE = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.11.0";
+const WP_VERSION = "0.11.1";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -586,6 +586,8 @@ function semOptions(raw, SEM) {
 }
 const semFor = (raw, SEM, key) => { const e = SEM.find((s) => s[0] === key); return e ? semPick(raw, e[2]) : undefined; };
 const semKeyOf = (value, SEM) => { const n = semNorm(value); return n ? (SEM.find((s) => s[2].includes(n)) || [])[0] : undefined; };
+// air-direction choices offered by the controls: Swing is left out (it doesn't work on these units); a unit already swinging still shows Swing
+const dirOptions = (raw, SEM) => semOptions(raw, SEM).filter((o) => o.key !== "swing");
 
 // set temperature is offered in heat/cool/auto, and in dry when the room has a setpoint there
 // (target_entity rooms, or an AC that keeps reporting `temperature` in dry, e.g. ProtoART)
@@ -971,8 +973,8 @@ class WpClimate extends HTMLElement {
     const union = (attr) => [...new Set(sel.flatMap((r) => r.a[attr] || []))];
     const modes = MODE_ORDER.filter((m) => union("hvac_modes").includes(m)).filter((m, k, arr) => arr.findIndex((x) => MODES[x].label === MODES[m].label) === k);
     const fans = semOptions(union("fan_modes"), FAN_SEM).filter((o) => !all || ["auto", "quiet", "low", "medium", "high", "max"].includes(o.key));
-    const vanes = semOptions(union("swing_modes"), VANE_SEM);
-    const hvanes = semOptions(union("swing_horizontal_modes"), HVANE_SEM);
+    const vanes = dirOptions(union("swing_modes"), VANE_SEM);
+    const hvanes = dirOptions(union("swing_horizontal_modes"), HVANE_SEM);
     // the setting every selected room shares (Adjust all rooms highlights it; mixed settings highlight nothing)
     const shared = (field, SEM) => { const ks = new Set(sel.map((r) => semKeyOf(r[field], SEM))); return ks.size === 1 ? [...ks][0] ?? null : null; };
     const modeShared = all && sel.length && sel.every((r) => r.on && r.mode === sel[0].mode) ? sel[0].mode : null;
@@ -4088,7 +4090,7 @@ class WpRoomPanel extends HTMLElement {
   }
   _sheetHtml(r, mc) {
     const fan = this._sheet === "fan";
-    const opts = fan ? semOptions(r.a.fan_modes, FAN_SEM) : semOptions(r.a.swing_modes, VANE_SEM);
+    const opts = fan ? semOptions(r.a.fan_modes, FAN_SEM) : dirOptions(r.a.swing_modes, VANE_SEM);
     const cur = fan ? semKeyOf(r.fan, FAN_SEM) : semKeyOf(r.swing, VANE_SEM);
     return `<div class="scrim" data-act="close"></div>
       <div class="sheet m-${mc}">
