@@ -114,6 +114,27 @@ Security notes: `live_camera` (optional) is the stream the Live pop-up opens (e.
 
 Car panel (battery, range, location, doors, cabin/outside temperature, charge limit, sentry, tyres, odometer, wake & refresh, climate ± / start / stop) plus an evcc panel (charge rate, grid-charging price-limit presets, session and all-time stats). Keys: `car: { battery, range, charging, plugged, asleep, location, lock, inside_temp, outside_temp, charge_limit, sentry, odometer, tyres: [..], climate, wake, refresh, last_update, polling_interval }`, `evcc: { limit_set (slider), duration, charge_power, charge_current, phases, charging, connected, price_limit, grid_price, smart_cost_active, mode, pv_status, session_energy, session_solar, session_cost, session_price_kwh, limit_soc, remaining, total_energy, avg_price, total_solar }`, optional `price_presets: [{ value: 0.05, label, sub }]`.
 
+## Room panel (wp-room-panel)
+A one-room control screen for small square wall panels (Sonoff NSPanel Pro, 480×480), in the wall-panel look. Use it alone in a `panel` view.
+- Header: room name and a 12-hour clock (tap the clock to flip light/dark until the next automatic change). Light/dark follows `theme_entity` (Sun / Auto / Light / Dark) or `theme`, like the wall panel.
+- AC card: status, power switch, set temperature with − / + (debounced to one call; written to `climate.target_entity` when set, so the room's offset automation applies), modes Heat / Cool / Dry / Fan (no Auto), and Fan speed / Air direction (up/down) buttons that open option sheets. No timer, schedules, left/right air direction or presets. Optional `image` fades into the card like the climate room cards.
+- Light card: shown only while `light` is on. Tap the bulb to turn it off, drag the slider to dim.
+- Plain CSS only (no `color-mix`, `:has`, `aspect-ratio`), so older Android WebViews render it.
+
+```yaml
+type: custom:wp-room-panel
+name: Lisa's Study
+icon: mdi:desk
+theme_entity: input_select.lisa_s_study_panel_theme
+image: /local/wall-panel/img/room-lisas-study.jpg
+climate:
+  entity: climate.lisa_s_study_ac_climate
+  target_entity: input_number.lisa_s_study_ac_target
+  temperature: sensor.lisa_s_study_ac_sensor_temperature
+  humidity: sensor.lisa_s_study_ac_sensor_humidity
+light: light.lisa_s_study_ceiling_light
+```
+
 ## iPhone dashboard (wpm-page, wpm-home)
 A portrait phone layout that reuses the wall-panel palette and cards. Each view is a `panel` view holding one `custom:wpm-page`.
 - `wpm-page`: greeting (home) or title, light/dark button, optional weather chip + status `chips` (same format as wp-page), optional `segments` (`[{name, icon}]`; child cards with `segment: <name>` show only in that segment) and a bottom tab bar (`tabs`, default Home/Climate/Energy/Security/Cars; `base` is the dashboard path). Light/dark follows the phone (HA auto theme) unless `theme` / `theme_entity` is set.
