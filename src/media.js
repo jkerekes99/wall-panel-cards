@@ -888,7 +888,8 @@ const WPMU_CSS = `
     border: 1px solid var(--wp-border); background: var(--wp-card-2); color: var(--wp-text); }
   .qlogo { width: 25px; height: 15px; background: currentColor; -webkit-mask: var(--ql) center / contain no-repeat; mask: var(--ql) center / contain no-repeat; }
   .qual b { font-size: 13px; font-weight: 700; letter-spacing: .01em; } .qual small { font-size: 12px; font-weight: 600; color: var(--wp-muted); }
-  .wrap.full .qual { align-self: flex-start; }
+  .qual { display: none; }                                                 /* full screen only: it crowds the title in the normal view */
+  .wrap.full .qual { display: inline-flex; align-self: flex-start; }
   .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
   .spk { display:flex; align-items:center; gap: 8px; min-width: 0; max-width: 62%; padding: 9px 14px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 16px; }
