@@ -110,7 +110,7 @@ const WP_LUCIDE = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.12.0";
+const WP_VERSION = "0.12.1";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2256,7 +2256,8 @@ class WpMedia extends WpBase {
   _onTick() {
     if (!this._built || !this._hass) return;
     const s = this._st(); const a = s?.attributes || {};
-    const dur = num(a.media_duration), pos = wpmuActive(s) ? wpmuPos(s) : null;
+    const act = wpmuActive(s);
+    const dur = act ? num(a.media_duration) : null, pos = act ? wpmuPos(s) : null;
     const f = this.shadowRoot.getElementById("fill");
     if (f) f.style.width = dur && pos != null ? `${(pos / dur) * 100}%` : "0%";
     this._set("tpos", wpmuTime(pos)); this._set("tdur", wpmuTime(dur));

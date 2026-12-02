@@ -215,7 +215,8 @@ class WpMedia extends WpBase {
   _onTick() {
     if (!this._built || !this._hass) return;
     const s = this._st(); const a = s?.attributes || {};
-    const dur = num(a.media_duration), pos = wpmuActive(s) ? wpmuPos(s) : null;
+    const act = wpmuActive(s);
+    const dur = act ? num(a.media_duration) : null, pos = act ? wpmuPos(s) : null;
     const f = this.shadowRoot.getElementById("fill");
     if (f) f.style.width = dur && pos != null ? `${(pos / dur) * 100}%` : "0%";
     this._set("tpos", wpmuTime(pos)); this._set("tdur", wpmuTime(dur));
