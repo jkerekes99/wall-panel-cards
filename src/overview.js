@@ -339,7 +339,8 @@ class WpSide extends WpBase {
   }
   _musicHtml(mu) {
     const s = mu.s, a = (mu.show || s).attributes, playing = s.state === "playing" || s.state === "buffering", m = this._config.music;
-    const stLabel = playing ? "Playing" : s.state === "paused" ? "Paused" : "Stopped";
+    const stLabel = playing ? "Playing" : "Paused";       // AirPlay groups stop on pause, but the queue resumes where it was
+    const busy = this._muBusy && this._muBusy.ent === s.entity_id && this._muBusy.st === s.state && Date.now() - this._muBusy.at < 25000;
     const art = wpmuArt(mu.show || s), dur = num(a.media_duration), pos = mu.show && mu.show !== s ? wpmuPos(mu.show) : wpmuPos(s);
     return `<section class="card tv mus">
       <div class="tvc">
@@ -350,7 +351,7 @@ class WpSide extends WpBase {
         <div class="mprog"><i id="mfill" style="width:${dur ? Math.min(100, (pos / dur) * 100).toFixed(2) : 0}%"></i></div>
         <div class="tvb">
           <button class="rb" data-mu="media_previous_track">${icon("mdi:skip-previous")}</button>
-          <button class="rb main" data-mu="media_play_pause">${icon(playing ? "mdi:pause" : "mdi:play")}</button>
+          <button class="rb main ${busy ? "busy" : ""}" data-mu="media_play_pause">${icon(playing ? "mdi:pause" : "mdi:play")}</button>
           <button class="rb" data-mu="media_next_track">${icon("mdi:skip-next")}</button>
           <button class="rb" data-mu="volume_down">${icon("mdi:volume-minus")}</button>
           <button class="rb" data-mu="volume_up">${icon("mdi:volume-plus")}</button>
@@ -540,7 +541,15 @@ class WpSide extends WpBase {
       if (s === "turn_off") { this._tvModal = false; this._sig = null; this._render(); }
     }));
     r.querySelectorAll("[data-rc]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); this._call("remote", "send_command", { entity_id: c.tv.remote, command: el.dataset.rc }); }));
-    r.querySelectorAll("[data-mu]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); if (this._mu) this._call("media_player", el.dataset.mu, { entity_id: this._mu.s.entity_id }); }));
+    r.querySelectorAll("[data-mu]").forEach((el) => el.addEventListener("click", (e) => {
+      e.stopPropagation(); if (!this._mu) return;
+      const s = this._mu.s, svc = el.dataset.mu;
+      if (svc === "media_play_pause") {                    // spin until the speaker changes state (or 25 s)
+        this._muBusy = { ent: s.entity_id, st: s.state, at: Date.now() }; el.classList.add("busy");
+        clearTimeout(this._muBusyT); this._muBusyT = setTimeout(() => { this._muBusy = null; this._sig = null; this._render(); }, 25000);
+      }
+      this._call("media_player", svc, { entity_id: s.entity_id });
+    }));
     r.querySelectorAll("[data-mopen]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); wpmuSelect(el.dataset.mopen); this._go(c.music?.path || "/wall-panel/media"); }));
     r.querySelectorAll("[data-src]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); this._call("media_player", "select_source", { entity_id: c.tv.media_player, source: el.dataset.src }); }));
   }
@@ -592,6 +601,8 @@ const WP_SIDE_CSS = `
   .tvh { display:flex; align-items:center; gap: 8px; color: var(--wp-muted); font-size: 14px; font-weight: 600; } .tvh ha-icon { --mdc-icon-size: 20px; color: var(--wp-accent); }
   .tvt { font-size: 20px; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .tvc small { color: var(--wp-muted); font-size: 14px; min-height: 18px; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; }
   .tvb { display:flex; gap: 8px; margin-top: 8px; } .rb { width: 50px; height: 50px; border-radius: 14px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 85%, transparent); display:grid; place-items:center; cursor:pointer; }
+  .rb { position: relative; } .rb.main.busy::after { content:""; position:absolute; inset:-5px; border-radius: 17px; border: 3px solid color-mix(in srgb, var(--wp-accent) 22%, transparent); border-top-color: var(--wp-accent); border-right-color: var(--wp-accent); animation: wpsidespin .9s linear infinite; }
+  .rb.main.busy ha-icon { opacity: .55; } @keyframes wpsidespin { to { transform: rotate(360deg); } }
   .rb.main { background: var(--wp-accent); color:#fff; border-color: transparent; } .rb.wide { flex:1; display:flex; gap: 6px; justify-content:center; font-weight: 700; font-size: 16px; }
   .scrim { position: fixed; inset: 0; background: rgba(3,8,20,.55); backdrop-filter: blur(6px); z-index: 20; }
   .sheet { position: fixed; z-index: 21; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(820px, 92vw); background: var(--wp-card); border:1px solid var(--wp-border); border-radius: 28px; box-shadow: 0 30px 80px rgba(0,0,0,.45); padding-bottom: 22px; }

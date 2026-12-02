@@ -13,6 +13,9 @@ function wpmuPos(s) {
   return a.media_duration ? Math.max(0, Math.min(p, a.media_duration)) : Math.max(0, p);
 }
 const wpmuTime = (t) => { if (t == null || !isFinite(t)) return "–:––"; t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(s).padStart(2, "0")}`; };
+// The id part of a media uri ("spotify--abc://track/<id>" → "<id>"): Music Assistant matches start_item on it, and it is
+// the same for every account, while the uri's provider instance differs per account.
+const wpmuItemId = (uri) => (uri || "").split("/").pop();
 const wpmuArt = (s) => s?.attributes.entity_picture_local || s?.attributes.entity_picture || "";
 const wpmuArtists = (it) => (it?.artists || []).map((x) => x.name).filter(Boolean).join(", ");
 // "Artist - Title" (browse_media track titles) → [artist, title]
@@ -124,8 +127,17 @@ class WpMedia extends WpBase {
     return r?.response;
   }
   _user() { const u = this._profile().username; return u ? { username: u } : {}; }
+  // browse_media lists run as Home Assistant, so their uris carry the first account's provider instance; play them
+  // through the current profile's own instance (profiles[].provider) so playback and history stay on that account.
+  _own(uri) {
+    const mine = this._profile().provider; if (!mine || typeof uri !== "string") return uri;
+    const dom = mine.split("--")[0], m = uri.match(/^([a-z0-9_]+)(--[A-Za-z0-9]+)?:\/\//);
+    return m && m[1] === dom ? mine + uri.slice(m[0].length - 3) : uri;
+  }
   async _play(media_id, opts = {}) {
     const ent = this._selEntity();
+    media_id = Array.isArray(media_id) ? media_id.map((u) => this._own(u)) : this._own(media_id);
+    if (!opts.enqueue || opts.enqueue === "play" || opts.enqueue === "replace") this._setBusy("play");
     if (opts.shuffle != null) await this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: opts.shuffle }).catch(() => {});
     const data = { entity_id: ent, media_id, ...this._user() };
     if (opts.media_type) data.media_type = opts.media_type;
@@ -134,8 +146,24 @@ class WpMedia extends WpBase {
     if (opts.start_item) data.start_item = opts.start_item;
     this._toast(opts.enqueue === "next" ? "Playing next" : opts.enqueue === "add" ? "Added to queue" : opts.radio ? "Starting radio…" : "Starting…");
     try { await this._hass.callService("music_assistant", "play_media", data); }
-    catch (e) { this._toast(`Couldn't play: ${e.message || e}`, true); }
+    catch (e) { this._busy = null; this._npSig = null; this._updateNp(); this._toast(`Couldn't play: ${e.message || e}`, true); }
   }
+  /* Loading feedback: the play button spins from a tap until the speaker reacts (or 25 s pass). */
+  _bsig(s) { const a = s?.attributes || {}; return { st: s?.state, id: a.media_content_id || a.media_title || "" }; }
+  _setBusy(kind) {
+    const s = this._st(); this._busy = { kind, ent: this._selEntity(), at: Date.now(), ...this._bsig(s) };
+    clearTimeout(this._busyT); this._busyT = setTimeout(() => { this._busy = null; this._npSig = null; this._updateNp(); }, 25000);
+    this._npSig = null; this._updateNp();
+  }
+  _busyDone(s) {
+    const b = this._busy; if (!b) return true;
+    if (b.ent !== this._sel) return true;
+    const n = this._bsig(s);
+    if (b.kind === "play") return n.st === "playing" && (n.id !== b.id || b.st !== "playing");
+    if (b.kind === "skip") return n.id !== b.id && n.st !== "buffering";
+    return n.st !== b.st && n.st !== "buffering";                              // toggle
+  }
+  _mpBusy(service, kind) { this._setBusy(kind); return this._mp(service).catch((e) => { this._busy = null; this._npSig = null; this._updateNp(); this._toast(`${e.message || e}`, true); }); }
   _mp(service, extra = {}) { return this._hass.callService("media_player", service, { entity_id: this._selEntity(), ...extra }); }
 
   /* ---------- skeleton ---------- */
@@ -145,7 +173,7 @@ class WpMedia extends WpBase {
     r.innerHTML = `<style>${WP_PALETTE}${WPMU_CSS}</style>
       <div class="wrap" id="wrap">
         <section class="card np" id="np">
-          <div class="npbg" id="npbg"></div>
+          <div class="npbg" id="npbg"></div><div class="npscrim"></div>
           <header class="nph"><div class="ttl">${icon("lu:audio-lines")}<h2>Now Playing</h2></div>
             <div class="nphr"><button class="spk" data-act="speakers"><span id="spkico"></span><span id="spkname"></span>${icon("mdi:chevron-down", "dd")}</button>
             <button class="fs" data-act="full" id="fsbtn" aria-label="Full screen"></button></div></header>
@@ -193,7 +221,13 @@ class WpMedia extends WpBase {
     if (!this._built) return;
     const s = this._st(), a = s?.attributes || {};
     const active = wpmuActive(s);
-    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this.hasAttribute("dark")].join("|");
+    if (this._busy && this._busyDone(s)) { this._busy = null; clearTimeout(this._busyT); }
+    // Some speakers (AirPlay groups) stop instead of pausing: the queue keeps its place, so show that track and resume it.
+    const rk = `${this._sel}|${s?.state}`;
+    if (!active && s && wpmuIsMa(s) && this._rqKey !== rk) { this._rqKey = rk; this._rq = null; this._loadQueue(); }
+    if (active) this._rqKey = null;
+    const rq = !active && this._rq?.ent === this._sel ? this._rq : null;
+    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this.hasAttribute("dark"), !!this._busy, rq?.item?.queue_item_id].join("|");
     const curP = this._players().find((p) => p.entity === this._sel) || { entity: this._sel };
     this._set("spkname", $esc(this._pname(curP))); this._set("spkico", icon(this._picon(curP)));
     this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
@@ -204,9 +238,12 @@ class WpMedia extends WpBase {
     if (sig === this._npSig) return;
     const trackChanged = `${a.media_title}|${a.media_artist}` !== this._trackKey;
     this._npSig = sig;
-    const art = active ? wpmuArt(s) : "";
+    const mi = rq?.item?.media_item, art = active ? wpmuArt(s) : mi?.image || "";
     this.shadowRoot.getElementById("npbg").style.backgroundImage = art ? `url("${art.replace(/"/g, "%22")}")` : "none";
-    if (!active) {
+    if (!active && mi) {
+      this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
+      this._set("meta", `<b class="tt">${$esc(mi.name || wpmuSplit(rq.item.name)[1])}</b><span class="ta">${$esc(wpmuArtists(mi) || wpmuSplit(rq.item.name)[0])}${mi.album?.name ? ` · ${$esc(mi.album.name)}` : ""}</span><span class="paused">Paused · tap play to resume</span>`);
+    } else if (!active) {
       this._set("stage", `<div class="art empty">${icon("lu:music")}</div>`);
       this._set("meta", `<b class="tt">Nothing playing</b><span class="ta">${s ? `${$esc(this._pname({ entity: this._sel }))} is ${s.state === "off" ? "off" : "idle"}` : "Speaker unavailable"}. Pick something from the library.</span>`);
     } else {
@@ -214,38 +251,59 @@ class WpMedia extends WpBase {
       else this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
       this._set("meta", `<b class="tt">${$esc(a.media_title)}</b><span class="ta">${$esc(a.media_artist || "")}${a.media_album_name ? ` · ${$esc(a.media_album_name)}` : ""}</span>`);
     }
-    if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; this._loadNext(); }
-    const playing = s?.state === "playing";
+    if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; if (active) this._loadNext(); }
+    if (!active) this._set("next", rq ? this._nextHtml(rq.q) : "");
+    const playing = s?.state === "playing", busy = !!this._busy;
     const rep = a.repeat || "off";
     this._set("ctl", `
       <button class="cb ${a.shuffle ? "on" : ""}" data-act="shuffle" aria-label="Shuffle">${icon("lu:shuffle")}</button>
       <button class="cb" data-act="prev" aria-label="Previous">${icon("lu:skip-back")}</button>
-      <button class="cb main" data-act="playpause" aria-label="${playing ? "Pause" : "Play"}">${icon(playing ? "lu:pause" : "lu:play")}</button>
+      <button class="cb main ${busy ? "busy" : ""}" data-act="playpause" aria-label="${busy ? "Loading" : playing ? "Pause" : "Play"}">${icon(playing ? "lu:pause" : "lu:play")}</button>
       <button class="cb" data-act="next" aria-label="Next">${icon("lu:skip-forward")}</button>
       <button class="cb ${rep !== "off" ? "on" : ""}" data-act="repeat" aria-label="Repeat">${icon(rep === "one" ? "lu:repeat-1" : "lu:repeat")}</button>`);
     this.shadowRoot.getElementById("lybtn").classList.toggle("on", !!this._showLyrics);
-    this.shadowRoot.getElementById("np").classList.toggle("idle", !active);
+    this.shadowRoot.getElementById("np").classList.toggle("idle", !active && !mi);
     this._onTick();
   }
   _onTick() {
     if (!this._built || !this._hass) return;
     const s = this._st(); const a = s?.attributes || {};
-    const act = wpmuActive(s);
-    const dur = act ? num(a.media_duration) : null, pos = act ? wpmuPos(s) : null;
+    const act = wpmuActive(s), rq = !act && this._rq?.ent === this._sel ? this._rq : null;
+    const dur = act ? num(a.media_duration) : rq ? num(rq.item.duration) : null, pos = act ? wpmuPos(s) : rq ? num(rq.q.elapsed_time) : null;
+    if (act && s.state === "playing" && Date.now() - (this._nextAt || 0) > 20000) this._loadNext();
     const f = this.shadowRoot.getElementById("fill");
     if (f) f.style.width = dur && pos != null ? `${(pos / dur) * 100}%` : "0%";
     this._set("tpos", wpmuTime(pos)); this._set("tdur", wpmuTime(dur));
     if (this._showLyrics && this._ly?.data?.synced) this._hiLyric(pos);
   }
-  async _loadNext() {
+  async _getQueue(ent) {
+    const r = await this._hass.callService("music_assistant", "get_queue", {}, { entity_id: ent }, false, true);
+    return r?.response?.[ent];
+  }
+  _nextHtml(q) {
+    const n = q?.next_item;
+    return n ? `<span class="lbl">Up next</span>${n.media_item?.image ? `<img src="${$esc(n.media_item.image)}" alt="">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}` : "";
+  }
+  // Up next. Right after a track change the queue can still point at the previous position, so its "next" is the song
+  // now playing; check the queue's current item against the speaker and ask again until they agree.
+  async _loadNext(tries = 0) {
     const ent = this._sel, s = this._st();
+    this._nextAt = Date.now(); clearTimeout(this._nextT);
     if (!wpmuActive(s)) { this._set("next", ""); return; }
     try {
-      const r = await this._hass.callService("music_assistant", "get_queue", {}, { entity_id: ent }, false, true);
-      const q = r?.response?.[ent]; if (ent !== this._sel) return;
-      const n = q?.next_item;
-      this._set("next", n ? `<span class="lbl">Up next</span>${n.media_item?.image ? `<img src="${$esc(n.media_item.image)}" alt="">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}` : "");
+      const q = await this._getQueue(ent); if (ent !== this._sel) return;
+      const a = this._st()?.attributes || {}, cur = q?.current_item?.media_item, nxt = q?.next_item?.media_item;
+      const same = (m) => !!m && ((a.media_content_id && wpmuItemId(m.uri) === wpmuItemId(a.media_content_id)) || (!a.media_content_id && m.name === a.media_title));
+      const stale = (cur && !same(cur)) || same(nxt);
+      if (stale && tries < 6) { this._nextT = setTimeout(() => this._loadNext(tries + 1), 1500); if (same(nxt)) this._set("next", ""); return; }
+      this._set("next", stale ? "" : this._nextHtml(q));
     } catch (_) { this._set("next", ""); }
+  }
+  async _loadQueue() {
+    const ent = this._sel;
+    try { const q = await this._getQueue(ent); if (ent !== this._sel) return; this._rq = q?.current_item?.media_item ? { ent, q, item: q.current_item } : null; }
+    catch (_) { this._rq = null; }
+    this._npSig = null; this._updateNp();
   }
   /* ---------- lyrics ---------- */
   _lyKey(s) { return `${s.attributes.media_artist}|${s.attributes.media_title}`; }
@@ -438,13 +496,14 @@ class WpMedia extends WpBase {
       this._renderHead(); this._loadLib(); this.shadowRoot.getElementById("body").scrollTop = 0; return;
     }
     if ((el = g("[data-move]"))) { e.stopPropagation(); const to = el.dataset.move, from = this._selEntity(); this._sheet = null; this._renderSheet();
-      this._hass.callService("music_assistant", "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to }).then(() => this._toast("Moving music…")).catch((err) => this._toast(`Couldn't move: ${err.message || err}`, true));
-      this._sel = to; this._npSig = null; this._updateNp(); return; }
+      this._sel = to; this._setBusy("play"); this._toast("Moving music…");
+      this._hass.callService("music_assistant", "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to }).catch((err) => { this._busy = null; this._npSig = null; this._updateNp(); this._toast(`Couldn't move: ${err.message || err}`, true); });
+      return; }
     if ((el = g("[data-pick]"))) { this._sel = el.dataset.pick; this._sheet = null; this._renderSheet(); this._npSig = null; this._updateNp(); return; }
     if ((el = g("[data-do]"))) {
       const it = this._sheet?.more, ctx = this._sheet?.ctx; this._sheet = null; this._renderSheet(); if (!it) return;
       const d = el.dataset.do;
-      if (d === "play" && ctx) this._play(ctx.uri, { start_item: it.uri, shuffle: false });
+      if (d === "play" && ctx) this._play(ctx.uri, { start_item: wpmuItemId(it.uri), shuffle: false });
       else this._play(it.uri, { media_type: "track", enqueue: d === "next" ? "next" : d === "add" ? "add" : "play", radio: d === "radio" });
       return;
     }
@@ -454,7 +513,7 @@ class WpMedia extends WpBase {
       const src = el.dataset.src, i = +el.dataset.play, it = this._item(src, i); if (!it) return;
       const det = this._stack[this._stack.length - 1];
       el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 500);
-      if (src === "tracks" && det) this._play(det.uri, { start_item: it.uri, shuffle: false });
+      if (src === "tracks" && det) this._play(det.uri, { start_item: wpmuItemId(it.uri), shuffle: false });
       else if (src === "items") this._play(this._view.items.slice(i, i + 100).map((x) => x.uri), { media_type: "track", shuffle: false });
       else this._play(it.uri, { media_type: "track" });
       return;
@@ -464,9 +523,9 @@ class WpMedia extends WpBase {
       switch (a) {
         case "speakers": this._sheet = "speakers"; this._renderSheet(); break;
         case "close": this._sheet = null; this._renderSheet(); break;
-        case "playpause": this._mp("media_play_pause"); break;
-        case "prev": this._mp("media_previous_track"); break;
-        case "next": this._mp("media_next_track"); break;
+        case "playpause": this._mpBusy(s?.state === "playing" ? "media_pause" : "media_play", s?.state === "playing" ? "toggle" : wpmuActive(s) ? "toggle" : "play"); break;
+        case "prev": this._mpBusy("media_previous_track", wpmuActive(s) ? "skip" : "play"); break;
+        case "next": this._mpBusy("media_next_track", wpmuActive(s) ? "skip" : "play"); break;
         case "shuffle": this._mp("shuffle_set", { shuffle: !s?.attributes.shuffle }); break;
         case "repeat": { const r = s?.attributes.repeat || "off"; this._mp("repeat_set", { repeat: r === "off" ? "all" : r === "all" ? "one" : "off" }); break; }
         case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
@@ -492,7 +551,15 @@ const WPMU_CSS = `
   .np { position: relative; overflow: hidden; padding: 16px 20px 14px; display:flex; flex-direction:column; gap: 10px; }
   .npbg { position:absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(60px) saturate(1.3); opacity: .35; pointer-events:none; transition: background-image .6s; }
   :host(:not([dark])) .npbg { opacity: .22; }
-  .np > *:not(.npbg) { position: relative; }
+  /* legibility over the artwork tint: a wash of the card colour above the blur, and a soft halo behind the text */
+  .npscrim { position:absolute; inset: 0; pointer-events:none; background: radial-gradient(ellipse at 50% 60%, color-mix(in srgb, var(--wp-card) 55%, transparent), color-mix(in srgb, var(--wp-card) 30%, transparent)); }
+  .np > *:not(.npbg):not(.npscrim) { position: relative; }
+  .np .tt, .np .ta, .np .times, .np .ttl h2, .np .vol b, .np .paused { text-shadow: 0 0 2px var(--wp-card), 0 1px 12px color-mix(in srgb, var(--wp-card) 85%, transparent); }
+  .np .cb, .np .pill, .np .spk, .np .fs { background: color-mix(in srgb, var(--wp-card-2) 94%, transparent); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+  .np .cb.on { background: color-mix(in srgb, var(--wp-accent) 16%, var(--wp-card-2)); }
+  .np .pill.on { background: var(--wp-accent); }
+  .np .next { background: color-mix(in srgb, var(--wp-card-2) 92%, transparent); }
+  .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
   .spk { display:flex; align-items:center; gap: 8px; min-width: 0; max-width: 62%; padding: 9px 14px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 16px; }
   .nphr { display:flex; align-items:center; gap: 8px; min-width: 0; justify-content: flex-end; flex: 1; }
@@ -512,7 +579,7 @@ const WPMU_CSS = `
   .wrap.full .cb { width: 68px; height: 68px; } .wrap.full .cb svg.lu { --mdc-icon-size: 30px; }
   .wrap.full .cb.main { width: 96px; height: 96px; } .wrap.full .cb.main svg.lu { --mdc-icon-size: 42px; }
   .wrap.full .times { font-size: 15px; } .wrap.full .art { border-radius: 24px; }
-  .wrap.full .ll { font-size: 32px; } .wrap.full .plain .ll { font-size: 24px; }
+  .wrap.full .ll { font-size: 27px; } .wrap.full .plain .ll { font-size: 21px; }
   .wrap.full .npbg { opacity: .45; } :host(:not([dark])) .wrap.full .npbg { opacity: .28; }
   .spk span { overflow:hidden; text-overflow: ellipsis; white-space: nowrap; } .spk svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); } .spk .dd { --mdc-icon-size: 20px; color: var(--wp-muted); }
   .stage { flex: 1 1 auto; min-height: 0; display:flex; align-items:center; justify-content:center; }
@@ -527,7 +594,10 @@ const WPMU_CSS = `
   .idle .prog i::after { display:none; }
   .times { display:flex; justify-content:space-between; color: var(--wp-muted); font-size: 13px; font-weight: 600; margin-top: -2px; }
   .ctl { display:flex; justify-content:center; align-items:center; gap: 14px; }
-  .cb { width: 58px; height: 58px; border-radius: 50%; border: 1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 85%, transparent); display:grid; place-items:center; }
+  .cb { position: relative; width: 58px; height: 58px; border-radius: 50%; border: 1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 85%, transparent); display:grid; place-items:center; }
+  /* loading: a ring spins round the play button, as in Music Assistant */
+  .cb.main.busy::after { content:""; position:absolute; inset: -7px; border-radius: 50%; border: 4px solid color-mix(in srgb, var(--wp-accent) 22%, transparent); border-top-color: var(--wp-accent); animation: wpmuspin .8s linear infinite; }
+  .cb.main.busy svg.lu { opacity: .55; }
   .cb svg.lu { --mdc-icon-size: 26px; } .cb.on { color: var(--wp-accent); border-color: var(--wp-border-hi); }
   .cb.main { width: 78px; height: 78px; background: var(--wp-accent); color: #fff; border-color: transparent; box-shadow: 0 10px 24px color-mix(in srgb, var(--wp-accent) 45%, transparent); } .cb.main svg.lu { --mdc-icon-size: 34px; fill: currentColor; }
   .cb:active, .btn:active, .pill:active, .tile:active, .row:active, .pf:active { transform: scale(.96); }
@@ -543,9 +613,10 @@ const WPMU_CSS = `
   /* lyrics */
   .lyrics { position: relative; width: 100%; height: 100%; overflow-y: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
   .lyrics::-webkit-scrollbar { display: none; } .lpad { height: 40%; }
-  .ll { margin: 0; padding: 7px 6px; font-size: 24px; font-weight: 800; line-height: 1.25; text-align: center; color: var(--wp-faint); transition: color .3s, transform .3s; }
-  .sync .ll { cursor: pointer; } .ll.on { color: var(--wp-text); transform: scale(1.04); }
-  .plain .ll { color: var(--wp-text); font-size: 20px; font-weight: 700; padding: 4px 6px; }
+  .lyrics { overflow-x: hidden; padding: 0 14px; }
+  .ll { margin: 0; padding: 6px 4px; font-size: 21px; font-weight: 800; line-height: 1.28; text-align: center; color: var(--wp-faint); overflow-wrap: anywhere; hyphens: auto; transition: color .3s, transform .3s; }
+  .sync .ll { cursor: pointer; } .ll.on { color: var(--wp-text); transform: scale(1.02); text-shadow: 0 0 2px var(--wp-card), 0 1px 12px color-mix(in srgb, var(--wp-card) 85%, transparent); }
+  .plain .ll { color: var(--wp-text); font-size: 18px; font-weight: 700; padding: 4px 6px; }
   .lmsg { height: 100%; margin: 0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap: 12px; color: var(--wp-muted); font-size: 18px; font-weight: 600; } .lmsg svg.lu { --mdc-icon-size: 44px; color: var(--wp-faint); }
   /* library */
   .lib { display:flex; flex-direction:column; overflow: hidden; }
