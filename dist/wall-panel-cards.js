@@ -155,7 +155,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.15.2";
+const WP_VERSION = "0.16.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2164,6 +2164,10 @@ function wpmuPos(s) {
 const wpmuTime = (t) => { if (t == null || !isFinite(t)) return "–:––"; t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(s).padStart(2, "0")}`; };
 // The id part of a media uri ("spotify--abc://track/<id>" → "<id>"): Music Assistant matches start_item on it, and it is
 // the same for every account, while the uri's provider instance differs per account.
+// Lighten a #rgb/#rrggbb colour towards white (canvas gradients can't take color-mix()).
+const wpmuMix = (hex, k) => { const m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex).trim()); if (!m) return hex;
+  let h = m[1]; if (h.length === 3) h = [...h].map((c) => c + c).join("");
+  const c = [0, 2, 4].map((i) => Math.round(parseInt(h.slice(i, i + 2), 16) + (255 - parseInt(h.slice(i, i + 2), 16)) * k)); return `rgb(${c.join(",")})`; };
 const wpmuItemId = (uri) => (uri || "").split("/").pop();
 const wpmuArt = (s) => s?.attributes.entity_picture_local || s?.attributes.entity_picture || "";
 const wpmuArtists = (it) => (it?.artists || []).map((x) => x.name).filter(Boolean).join(", ");
@@ -2235,7 +2239,7 @@ class WpMedia extends WpBase {
     // pick up a speaker chosen on another tab (mini player "Open") while this card was off screen
     const v = wpmuHandoff(); if (v && this._players().some((p) => p.entity === v) && v !== this._sel) { this._sel = v; this._npSig = null; this._updateNp?.(); }
   }
-  disconnectedCallback() { clearInterval(this._tick); this._tick = null; window.removeEventListener("wp-media-select", this._selL); this._selL = null; }
+  disconnectedCallback() { cancelAnimationFrame(this._vizRaf); this._vizRaf = null; clearInterval(this._tick); this._tick = null; window.removeEventListener("wp-media-select", this._selL); this._selL = null; }
   set hass(hass) {
     const first = !this._hass; this._hass = hass;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
@@ -2328,6 +2332,7 @@ class WpMedia extends WpBase {
             <button class="fs" data-act="full" id="fsbtn" aria-label="Full screen"></button></div></header>
           <div class="stage" id="stage"></div>
           <div class="meta" id="meta"></div>
+          <canvas class="viz" id="viz" aria-hidden="true"></canvas>
           <div class="lyrbox" id="lyrbox"></div>
           <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
           <div class="ctl" id="ctl"></div>
@@ -2365,6 +2370,44 @@ class WpMedia extends WpBase {
     this.shadowRoot.getElementById("fsbtn")?.setAttribute("aria-label", this._full ? "Back to library" : "Full screen");
     this._npSig = null; this._updateNp();
   }
+  /* Full-screen level meter. The music plays on the speakers, not the tablet, so there is no signal to measure here:
+   * this is an animated visualiser that moves while the speaker plays and settles when it stops. */
+  _vizSync() {
+    const on = this._full && !this.shadowRoot.getElementById("wrap")?.classList.contains("lyon") && !matchMedia("(prefers-reduced-motion: reduce)").matches;
+    this._vizPlay = on && this._st()?.state === "playing";
+    if (on && !this._vizRaf) { this._vizT0 = this._vizT0 || performance.now(); this._vizRaf = requestAnimationFrame((t) => this._vizFrame(t)); }
+  }
+  _vizFrame(t) {
+    this._vizRaf = null;
+    const c = this.shadowRoot.getElementById("viz"); if (!c || !this.isConnected) return;
+    const W = c.clientWidth, H = c.clientHeight; if (!W || !H) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+    const N = Math.max(24, Math.min(64, Math.floor(W / 14))), v = this._viz ||= { lv: [], pk: [], ph: [] };
+    if (v.lv.length !== N) { v.lv = Array(N).fill(0); v.pk = Array(N).fill(0); v.ph = Array.from({ length: N }, () => [Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3]); }
+    if (!v.col || (v.colAt = (v.colAt || 0) + 1) % 90 === 0) { const cs = getComputedStyle(this); v.col = cs.getPropertyValue("--wp-accent").trim() || "#2563eb"; v.trk = cs.getPropertyValue("--wp-track").trim() || "rgba(128,128,128,.2)"; }
+    const sec = (t - this._vizT0) / 1000, beat = Math.pow(Math.max(0, Math.cos(sec * Math.PI * 2 * 2)), 6);   // ~120 bpm pulse
+    let moving = false;
+    for (let i = 0; i < N; i++) {
+      const x = i / (N - 1), [a, b, d] = v.ph[i];
+      const shape = 0.95 - 0.55 * x + 0.12 * Math.sin(x * 9);                       // fuller lows, lighter highs
+      const n = 0.5 + 0.22 * Math.sin(sec * (2.1 + x * 3) + a) + 0.16 * Math.sin(sec * (5.3 + x * 7) + b) + 0.12 * Math.sin(sec * (11 + x * 13) + d);
+      const target = this._vizPlay ? Math.min(1, shape * (0.35 + 0.65 * n) * (0.78 + 0.22 * beat * (1 - x))) : 0;
+      v.lv[i] += (target - v.lv[i]) * (target > v.lv[i] ? 0.45 : 0.12);             // quick attack, slow release
+      v.pk[i] = Math.max(v.lv[i], v.pk[i] - 0.012);
+      if (v.lv[i] > 0.004 || v.pk[i] > 0.004) moving = true;
+    }
+    const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+    const gap = 5, bw = (W - gap * (N - 1)) / N, r = Math.min(bw / 2, 4), base = H - 2;
+    const grad = g.createLinearGradient(0, H, 0, 0); grad.addColorStop(0, v.col); grad.addColorStop(1, wpmuMix(v.col, 0.5));
+    for (let i = 0; i < N; i++) {
+      const x = i * (bw + gap), h = Math.max(4, v.lv[i] * (H - 10));
+      g.fillStyle = v.trk; g.beginPath(); g.roundRect(x, base - 4, bw, 4, 2); g.fill();
+      g.fillStyle = grad; g.beginPath(); g.roundRect(x, base - h, bw, h, r); g.fill();
+      if (v.pk[i] > 0.02) { g.fillStyle = v.col; g.globalAlpha = 0.7; g.fillRect(x, base - v.pk[i] * (H - 10) - 6, bw, 2.5); g.globalAlpha = 1; }
+    }
+    if ((this._vizPlay || moving) && this._full) this._vizRaf = requestAnimationFrame((tt) => this._vizFrame(tt));
+  }
   _set(id, html) { const el = this.shadowRoot.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } return el; }
 
   /* ---------- now playing ---------- */
@@ -2378,7 +2421,7 @@ class WpMedia extends WpBase {
     if (!active && s && wpmuIsMa(s) && this._rqKey !== rk) { this._rqKey = rk; this._rq = null; this._loadQueue(); }
     if (active) this._rqKey = null;
     const rq = !active && this._rq?.ent === this._sel ? this._rq : null;
-    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this._full, this.hasAttribute("dark"), !!this._busy, rq?.item?.queue_item_id].join("|");
+    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this._full, this.hasAttribute("dark"), !!this._busy, this._qualK, rq?.item?.queue_item_id].join("|");
     const curP = this._players().find((p) => p.entity === this._sel) || { entity: this._sel };
     this._set("spkname", $esc(this._pname(curP))); this._set("spkico", icon(this._picon(curP)));
     this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
@@ -2401,7 +2444,7 @@ class WpMedia extends WpBase {
       const side = this._showLyrics && this._full;
       if (this._showLyrics) { if (trackChanged || !this._ly || this._ly.key !== this._lyKey(s)) this._loadLyrics(s); else this._renderLyrics(); }
       if (!this._showLyrics || side) this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
-      this._set("meta", `<b class="tt">${$esc(a.media_title)}</b><span class="ta">${$esc(a.media_artist || "")}${a.media_album_name ? ` · ${$esc(a.media_album_name)}` : ""}</span>`);
+      this._set("meta", `<b class="tt">${$esc(a.media_title)}</b><span class="ta">${$esc(a.media_artist || "")}${a.media_album_name ? ` · ${$esc(a.media_album_name)}` : ""}</span>${this._qualHtml(a)}`);
     }
     if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; if (active) this._loadNext(); if (this._sheet === "queue") this._qmLoad(); }
     if (!active) this._set("next", rq ? this._nextHtml(rq.q) : "");
@@ -2418,6 +2461,7 @@ class WpMedia extends WpBase {
       <button class="cb ${rep !== "off" ? "on" : ""}" data-act="repeat" aria-label="Repeat">${icon(rep === "one" ? "lu:repeat-1" : "lu:repeat")}</button>`);
     this.shadowRoot.getElementById("lybtn").classList.toggle("on", !!this._showLyrics);
     this.shadowRoot.getElementById("np").classList.toggle("idle", !active && !mi);
+    this._vizSync();
     this._onTick();
   }
   _onTick() {
@@ -2441,29 +2485,56 @@ class WpMedia extends WpBase {
     const img = this._maImg(n);
     return n ? `<span class="lbl">Up next</span>${img ? `<img src="${$esc(img)}" alt="" onerror="this.remove()">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}${icon("mdi:chevron-right", "nxc")}` : "";
   }
-  // Up next. Right after a track change the queue can still point at the previous position, so its "next" is the song
-  // now playing; check the queue's current item against the speaker and ask again until they agree.
+  _showNext(q, ent) { if (ent === this._sel && wpmuActive(this._st())) this._set("next", this._nextHtml(q)); }
+  // Up next and the quality badge. Read Music Assistant's own queue when its API is set up (Home Assistant's copy keeps
+  // an old next song after a reorder); otherwise Home Assistant's. Right after a track change the queue can still point
+  // at the previous position, so check its current item against the speaker and ask again until they agree.
+  // Each call is numbered so an older answer arriving late never overwrites a newer one.
   async _loadNext(tries = 0) {
-    const ent = this._sel, s = this._st();
+    const ent = this._sel, s = this._st(), seq = (this._nextSeq = (this._nextSeq || 0) + 1);
     this._nextAt = Date.now(); clearTimeout(this._nextT);
     if (!wpmuActive(s)) { this._set("next", ""); return; }
+    let q = null;
     try {
-      const q = await this._getQueue(ent); if (ent !== this._sel) return;
+      const qid = s.attributes.active_queue;
+      if (qid && this._apiReady()) {
+        try {
+          q = await this._api("player_queues/get", { queue_id: qid });
+          if (q && q.current_index != null) {
+            const [it] = (await this._api("player_queues/items", { queue_id: qid, limit: 1, offset: q.current_index + 1 })) || [];
+            if (it || q.repeat_mode !== "all") q.next_item = it || null;   // with repeat all the queue wraps: keep MA's answer
+          }
+        } catch (_) { q = null; }
+      }
+      if (!q) q = await this._getQueue(ent);
+      if (seq !== this._nextSeq || ent !== this._sel) return;
       const a = this._st()?.attributes || {}, cur = q?.current_item?.media_item, nxt = q?.next_item?.media_item;
       const same = (m) => !!m && ((a.media_content_id && wpmuItemId(m.uri) === wpmuItemId(a.media_content_id)) || (!a.media_content_id && m.name === a.media_title));
       const stale = (cur && !same(cur)) || same(nxt);
-      // Music Assistant doesn't recompute the queue's next_item when the queue is reordered, so when its API is
-      // reachable read the item that really follows the current one.
-      if (!stale && q?.queue_id && this._apiReady() && q.current_index != null) {
-        try {
-          const [it] = (await this._api("player_queues/items", { queue_id: q.queue_id, limit: 1, offset: q.current_index + 1 })) || [];
-          if (ent !== this._sel) return;
-          if (it || q.repeat_mode !== "all") q.next_item = it || null;   // with repeat all, the end of the queue wraps: keep MA's answer there
-        } catch (_) { /* fall back to Home Assistant's next_item */ }
-      }
       if (stale && tries < 6) { this._nextT = setTimeout(() => this._loadNext(tries + 1), 1500); if (same(nxt)) this._set("next", ""); return; }
       this._set("next", stale ? "" : this._nextHtml(q));
-    } catch (_) { this._set("next", ""); }
+      if (!stale) this._setQual(q?.current_item);
+    } catch (_) { if (seq === this._nextSeq) this._set("next", ""); }
+  }
+  /* Source quality from the stream details: Music Assistant's own fidelity rating when present, else the codec. */
+  _setQual(ci) {
+    const sd = ci?.streamdetails || ci?.stream_details, uri = ci?.media_item?.uri;
+    let info = null;
+    if (sd && uri) {
+      const af = sd.audio_format || sd, ct = String(af.content_type || "").toLowerCase(), fid = sd.audio_processing?.input_fidelity?.quality;
+      const lossless = fid ? fid === "lossless" || fid === "hi_res" : /^(flac|alac|wav|aiff?|pcm|wavpack|ape|dsf|dff)/.test(ct);
+      if (lossless) {
+        const bits = num(af.bit_depth), rate = num(af.sample_rate);
+        info = { id: wpmuItemId(uri), hi: fid ? fid === "hi_res" : (bits > 16 || rate > 48000), fmt: ct.toUpperCase(), bits, rate };
+      }
+    }
+    const k = JSON.stringify(info); if (k === this._qualK) return;
+    this._qualK = k; this._qual = info; this._npSig = null; this._updateNp();
+  }
+  _qualHtml(a) {
+    const q = this._qual; if (!q || q.id !== wpmuItemId(a.media_content_id || "")) return "";
+    const det = [q.fmt, q.bits ? `${q.bits}-bit` : "", q.rate ? `${+(q.rate / 1000).toFixed(1)} kHz` : ""].filter(Boolean).join(" · ");
+    return `<span class="qual ${q.hi ? "hi" : ""}" title="${$esc(det)}">${icon("lu:audio-lines")}<b>${q.hi ? "Hi-Res Lossless" : "Lossless"}</b><small>${$esc(det)}</small></span>`;
   }
   async _loadQueue() {
     const ent = this._sel;
@@ -2512,7 +2583,11 @@ class WpMedia extends WpBase {
       const cur = q?.current_index ?? 0, off = m.hist ? 0 : Math.max(0, cur);
       const items = (await this._api("player_queues/items", { queue_id: qid, limit: 300, offset: off })) || [];
       if (seq !== m.seq || this._qm !== m) return;
-      Object.assign(m, { qid, q, cur: q?.current_index, off, items, loading: false, err: null });
+      // Music Assistant hands the next track to the speaker ahead of time (index_in_buffer); nothing at or above that
+      // point can move, and it ignores such moves silently, so those rows are locked.
+      const lock = Math.max(q?.current_index ?? -1, q?.index_in_buffer ?? -1);
+      Object.assign(m, { qid, q, cur: q?.current_index, lock, off, items, loading: false, err: null });
+      if (!m.hist && q?.current_index != null) this._showNext({ ...q, next_item: items[1] || (q.repeat_mode === "all" ? q.next_item : null) }, m.ent);
     } catch (e) { if (seq === m.seq) Object.assign(m, { loading: false, err: e.message || String(e) }); }
     this._renderSheet();
   }
@@ -2520,7 +2595,8 @@ class WpMedia extends WpBase {
     const m = this._qm; if (!m?.qid) return;
     try { await this._api(command, { queue_id: m.qid, ...args }); if (ok) this._toast(ok); }
     catch (e) { this._toast(`Couldn't change the queue: ${e.message || e}`, true); }
-    setTimeout(() => { this._qmLoad(); this._loadNext(); }, 350);
+    this._nextSeq = (this._nextSeq || 0) + 1;              // drop any up-next refresh already on its way
+    setTimeout(async () => { await this._qmLoad(); this._loadNext(); }, 350);
   }
   _qmAuto() { const m = this._qm; if (!m?.q) return; const v = !m.q.autoplay_enabled; m.q.autoplay_enabled = v; this._renderSheet(); this._qmCmd("player_queues/autoplay", { autoplay_enabled: v }, v ? "Autoplay on" : "Autoplay off"); }
   _qmRow(what, qid) {
@@ -2528,7 +2604,7 @@ class WpMedia extends WpBase {
     const i = m.items.findIndex((x) => x.queue_item_id === qid); if (i < 0) return;
     const abs = m.off + i;
     if (what === "play") { if (abs === m.cur) return; this._sheet = null; this._renderSheet(); this._setBusy("skip"); this._qmCmd("player_queues/play_index", { index: qid }); }
-    else if (what === "next") { if (abs <= (m.cur ?? -1) + 1) return; const [it] = m.items.splice(i, 1); m.items.splice((m.cur ?? -1) + 1 - m.off, 0, it); this._renderSheet(); this._qmCmd("player_queues/move_item", { queue_item_id: qid, pos_shift: 0 }, "Playing next"); }
+    else if (what === "next") { const lk = Math.max(m.cur ?? -1, m.lock ?? -1); if (abs <= lk + 1) return; const [it] = m.items.splice(i, 1); m.items.splice(lk + 1 - m.off, 0, it); this._renderSheet(); this._qmCmd("player_queues/move_item", { queue_item_id: qid, pos_shift: 0 }, "Playing next"); }
     else if (what === "del") { m.items.splice(i, 1); this._renderSheet(); this._qmCmd("player_queues/delete_item", { item_id_or_index: qid }); }
   }
   _qmHtml() {
@@ -2541,16 +2617,16 @@ class WpMedia extends WpBase {
     if (m.loading && !m.items.length) return `${head}<div class="qmsg">${icon("mdi:loading", "spin")}<span>Loading the queue…</span></div>`;
     if (m.err) return `${head}<div class="qmsg">${icon("lu:list-music")}<b>Couldn't load the queue</b><span>${$esc(m.err)}</span></div>`;
     if (!m.items.length) return `${head}<div class="qmsg">${icon("lu:list-music")}<b>The queue is empty</b><span>Play something from the library to fill it.</span></div>`;
-    const cur = m.cur ?? -1;
+    const cur = m.cur ?? -1, lock = Math.max(cur, m.lock ?? -1);
     const rows = m.items.map((it, i) => {
-      const abs = m.off + i, st = abs < cur ? "past" : abs === cur ? "now" : "up";
+      const abs = m.off + i, st = abs < cur ? "past" : abs === cur ? "now" : abs <= lock ? "up locked" : "up";
       const mi = it.media_item || {}, [ar, ti] = mi.name ? [wpmuArtists(mi), mi.name] : wpmuSplit(it.name), img = this._maImg(it);
       return `<div class="qr ${st}" data-qid="${$esc(it.queue_item_id)}">
-        ${st === "up" ? `<span class="qh" data-drag="1" aria-label="Drag to reorder">${icon("mdi:drag-horizontal-variant")}</span>` : `<span class="qh off">${st === "now" ? icon("lu:audio-lines") : ""}</span>`}
+        ${st === "up" ? `<span class="qh" data-drag="1" aria-label="Drag to reorder">${icon("mdi:drag-horizontal-variant")}</span>` : `<span class="qh off">${st === "now" ? icon("lu:audio-lines") : st === "up locked" ? icon("mdi:lock-outline") : ""}</span>`}
         <span class="rimg">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : icon("lu:music")}</span>
-        <span class="qt"><b>${$esc(ti)}</b><small>${st === "now" ? "Now playing · " : ""}${$esc(ar)}</small></span>
+        <span class="qt"><b>${$esc(ti)}</b><small>${st === "now" ? "Now playing · " : st === "up locked" ? "Already loading · " : ""}${$esc(ar)}</small></span>
         <span class="qd">${wpmuTime(it.duration)}</span>
-        ${st === "up" ? `${abs > cur + 1 ? `<button class="qb" data-qdo="next" aria-label="Play next">${icon("lu:list-start")}</button>` : `<span class="qb ph"></span>`}<button class="qb" data-qdo="del" aria-label="Remove">${icon("lu:x")}</button>` : `<span class="qb ph"></span><span class="qb ph"></span>`}
+        ${st === "up" ? `${abs > lock + 1 ? `<button class="qb" data-qdo="next" aria-label="Play next">${icon("lu:list-start")}</button>` : `<span class="qb ph"></span>`}<button class="qb" data-qdo="del" aria-label="Remove">${icon("lu:x")}</button>` : `<span class="qb ph"></span><span class="qb ph"></span>`}
       </div>`;
     }).join("");
     const up = q ? Math.max(0, q.items - cur - 1) : 0;
@@ -2565,7 +2641,7 @@ class WpMedia extends WpBase {
     const hd = e.target.closest?.("[data-drag]"); if (!hd || !this._qm) return;
     const row = hd.closest(".qr"), list = row.parentElement; e.preventDefault();
     const rows = [...list.querySelectorAll(".qr")], from = rows.indexOf(row);
-    const first = rows.findIndex((r) => r.classList.contains("up")), H = row.getBoundingClientRect().height + 6;
+    const first = rows.findIndex((r) => r.classList.contains("up") && !r.classList.contains("locked")), H = row.getBoundingClientRect().height + 6;
     const d = this._qmDrag = { row, rows, from, to: from, first, H, y0: e.clientY, list, top0: list.scrollTop, pid: e.pointerId };
     row.classList.add("drag"); try { hd.setPointerCapture(e.pointerId); } catch (_) {}
     const move = (ev) => {
@@ -2585,7 +2661,9 @@ class WpMedia extends WpBase {
       const m = this._qm, shift = d.to - d.from; if (!shift || !m) { this._renderSheet(); return; }
       const [it] = m.items.splice(d.from, 1); m.items.splice(d.to, 0, it);
       const host = this.shadowRoot.getElementById("sheet"); if (host) host._h = null;
-      this._renderSheet(); this._qmCmd("player_queues/move_item", { queue_item_id: it.queue_item_id, pos_shift: shift });
+      this._renderSheet();
+      // A drop in the first open slot is "play next": let Music Assistant place it, as the Play next button does.
+      this._qmCmd("player_queues/move_item", { queue_item_id: it.queue_item_id, pos_shift: d.to === d.first ? 0 : shift });
     };
     hd.addEventListener("pointermove", move); hd.addEventListener("pointerup", up); hd.addEventListener("pointercancel", up);
   }
@@ -2859,6 +2937,12 @@ const WPMU_CSS = `
   .ttl { display:flex; gap: 10px; align-items:center; } .ttl > svg.lu, .ttl > ha-icon { --mdc-icon-size: 26px; color: var(--wp-accent); } h2 { margin:0; font-size: 22px; }
   /* now playing */
   .np { position: relative; overflow: hidden; padding: 16px 20px 14px; display:flex; flex-direction:column; gap: 10px; }
+  .qual { align-self: center; display:inline-flex; align-items:center; gap: 7px; margin-top: 8px; padding: 5px 12px 5px 9px; border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--wp-accent) 45%, transparent); background: color-mix(in srgb, var(--wp-accent) 10%, transparent); color: var(--wp-accent); }
+  .qual svg.lu { --mdc-icon-size: 15px; } .qual b { font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
+  .qual small { font-size: 12px; font-weight: 700; color: var(--wp-muted); }
+  .qual.hi { border-color: transparent; background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; } .qual.hi small { color: rgba(255,255,255,.85); }
+  .wrap.full .qual { align-self: flex-start; }
   .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
   .spk { display:flex; align-items:center; gap: 8px; min-width: 0; max-width: 62%; padding: 9px 14px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 16px; }
@@ -2870,11 +2954,12 @@ const WPMU_CSS = `
   /* full-screen player */
   .wrap.full { grid-template-columns: minmax(0, 1fr); } .wrap.full .lib { display: none; }
   .wrap.full .np { display:grid; padding: 22px 34px 26px; column-gap: 48px; row-gap: 14px;
-    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto auto auto auto auto 1fr;
-    grid-template-areas: "head head" "stage ." "stage meta" "stage prog" "stage ctl" "stage foot" "stage next" "stage ."; }
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto auto auto auto auto auto 1fr;
+    grid-template-areas: "head head" "stage ." "stage meta" "stage viz" "stage prog" "stage ctl" "stage foot" "stage next" "stage ."; }
   .wrap.full .nph { grid-area: head; } .wrap.full .stage { grid-area: stage; justify-content: flex-end; } .wrap.full .meta { grid-area: meta; text-align: left; gap: 6px; }
   .wrap.full .prog { grid-area: prog; } .wrap.full .ctl { grid-area: ctl; gap: 20px; } .wrap.full .foot { grid-area: foot; } .wrap.full .next { grid-area: next; }
   .lyrbox { display: none; min-height: 0; }
+  .viz { display: none; } .wrap.full:not(.lyon) .viz { display: block; grid-area: viz; width: 100%; height: 96px; }
   .wrap.full.lyon .np { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto;
     grid-template-areas: "head head" "stage meta" "stage lyr" "stage prog" "stage ctl" "stage foot" "stage next"; row-gap: 12px; }
   .wrap.full.lyon .lyrbox { display:block; grid-area: lyr; }
@@ -2984,7 +3069,7 @@ const WPMU_CSS = `
   .ql { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px 18px; display:flex; flex-direction:column; gap: 6px; overscroll-behavior: contain; }
   .qr { display:flex; align-items:center; gap: 12px; padding: 8px 10px 8px 4px; border-radius: 16px; border: 1px solid transparent; background: var(--wp-card-2); cursor: pointer; transition: transform .18s; touch-action: pan-y; }
   .qr.now { border-color: var(--wp-accent); background: color-mix(in srgb, var(--wp-accent) 12%, var(--wp-card-2)); }
-  .qr.past { opacity: .5; }
+  .qr.past { opacity: .5; } .qr.locked { cursor: default; } .qr.locked .qh { color: var(--wp-faint); cursor: default; }
   .qr.drag { transition: none; z-index: 2; position: relative; box-shadow: 0 14px 30px rgba(0,0,0,.35); border-color: var(--wp-border-hi); }
   .qh { flex: none; width: 40px; align-self: stretch; display:grid; place-items:center; color: var(--wp-faint); touch-action: none; cursor: grab; }
   .qh.off { cursor: default; color: var(--wp-accent); } .qh ha-icon, .qh svg.lu { --mdc-icon-size: 24px; }
