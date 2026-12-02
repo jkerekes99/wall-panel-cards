@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.11.1";
+const WP_VERSION = "0.12.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -103,6 +103,7 @@ const DEFAULT_TABS = [
   { name: "Solar", icon: "lu:sun", path: "solar" },
   { name: "Cars", icon: "lu:car-front", path: "cars" },
   { name: "Security", icon: "lu:shield", path: "security" },
+  { name: "Media", icon: "lu:music", path: "media" },
 ];
 
 class WpPage extends HTMLElement {

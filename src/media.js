@@ -1,0 +1,573 @@
+/* =====================================================================
+ * Media tab: wp-media (Music Assistant: now playing, lyrics, speakers,
+ * library, search, per-person profiles). Everything goes through Home Assistant:
+ * the Music Assistant integration's `username` field makes browse, search and play
+ * run as the chosen MA user, so each person's own Spotify account is used.
+ * ===================================================================== */
+const WPMU_SEL_KEY = "wall-panel-media-player";
+const wpmuIsMa = (s) => !!s && (s.attributes.app_id === "music_assistant" || s.attributes.source === "Music Assistant Queue");
+const wpmuActive = (s) => !!s && ["playing", "paused", "buffering"].includes(s.state) && wpmuIsMa(s) && !!s.attributes.media_title;
+function wpmuPos(s) {
+  const a = s?.attributes || {}; let p = num(a.media_position) ?? 0;
+  if (s?.state === "playing" && a.media_position_updated_at) p += (Date.now() - Date.parse(a.media_position_updated_at)) / 1000;
+  return a.media_duration ? Math.max(0, Math.min(p, a.media_duration)) : Math.max(0, p);
+}
+const wpmuTime = (t) => { if (t == null || !isFinite(t)) return "–:––"; t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(s).padStart(2, "0")}`; };
+const wpmuArt = (s) => s?.attributes.entity_picture_local || s?.attributes.entity_picture || "";
+const wpmuArtists = (it) => (it?.artists || []).map((x) => x.name).filter(Boolean).join(", ");
+// "Artist - Title" (browse_media track titles) → [artist, title]
+const wpmuSplit = (t) => { const i = (t || "").indexOf(" - "); return i > 0 ? [t.slice(0, i), t.slice(i + 3)] : ["", t || ""]; };
+function wpmuSelect(entity) { try { localStorage.setItem(WPMU_SEL_KEY, entity); } catch (_) {} window.dispatchEvent(new CustomEvent("wp-media-select", { detail: { entity } })); }
+
+/* ---------- lyrics (LRCLIB, the same source Music Assistant uses) ---------- */
+const wpmuLyricsCache = new Map();
+async function wpmuLyrics(artist, title, album, duration) {
+  const key = `${artist}|${title}`.toLowerCase();
+  if (wpmuLyricsCache.has(key)) return wpmuLyricsCache.get(key);
+  const base = "https://lrclib.net/api";
+  const q = (o) => Object.entries(o).filter(([, v]) => v).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&");
+  let res = null;
+  try {
+    const r = await fetch(`${base}/get?${q({ artist_name: artist, track_name: title, album_name: album, duration: duration ? Math.round(duration) : "" })}`);
+    if (r.ok) res = await r.json();
+    if (!res || (!res.syncedLyrics && !res.plainLyrics)) {
+      const r2 = await fetch(`${base}/search?${q({ artist_name: artist, track_name: title })}`);
+      if (r2.ok) { const list = await r2.json(); res = list.find((x) => x.syncedLyrics) || list.find((x) => x.plainLyrics) || null; }
+    }
+  } catch (_) { res = null; }
+  let out = null;
+  if (res?.syncedLyrics) {
+    const lines = [];
+    for (const ln of res.syncedLyrics.split("\n")) {
+      const m = ln.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)$/); if (!m) continue;
+      lines.push({ t: +m[1] * 60 + +m[2], text: m[3].trim() });
+    }
+    out = { synced: true, lines };
+  } else if (res?.plainLyrics) out = { synced: false, lines: res.plainLyrics.split("\n").map((text) => ({ t: null, text: text.trim() })) };
+  else if (res?.instrumental) out = { synced: false, instrumental: true, lines: [] };
+  wpmuLyricsCache.set(key, out);
+  return out;
+}
+
+const WPMU_TABS = [
+  { id: "playlists", name: "Playlists", icon: "lu:list-music" },
+  { id: "liked", name: "Liked Songs", icon: "lu:heart" },
+  { id: "albums", name: "Albums", icon: "lu:disc-3" },
+  { id: "artists", name: "Artists", icon: "lu:users-round" },
+  { id: "recent", name: "Recent", icon: "lu:history" },
+];
+const WPMU_LIB = {
+  playlists: { media_type: "playlist", order_by: "name" },
+  liked: { media_type: "track", order_by: "timestamp_added_desc" },
+  albums: { media_type: "album", order_by: "timestamp_added_desc" },
+  artists: { media_type: "artist", order_by: "name", album_artists_only: false },
+  recent: { media_type: "track", order_by: "last_played_desc" },
+};
+const WPMU_PAGE = 60;
+
+class WpMedia extends WpBase {
+  getCardSize() { return 12; }
+  setConfig(config) {
+    if (!config.config_entry_id) throw new Error("wp-media: config_entry_id (the Music Assistant integration entry) is required");
+    if (!config.players?.length) throw new Error("wp-media: players is required");
+    this._config = config; this._lastHtml = null;
+    this._cache = new Map(); this._stack = []; this._tab = this._tab || "playlists"; this._prof = undefined;
+    if (this.shadowRoot && this._hass) { this._built = false; this._build(); }
+  }
+  connectedCallback() {
+    if (!this._selL) { this._selL = (e) => { if (this._players().some((p) => p.entity === e.detail.entity)) { this._sel = e.detail.entity; this._npSig = null; this._updateNp(); } }; window.addEventListener("wp-media-select", this._selL); }
+    if (!this._tick) this._tick = setInterval(() => this._onTick(), 500);
+    // pick up a speaker chosen on another tab (mini player "Open") while this card was off screen
+    try { const v = localStorage.getItem(WPMU_SEL_KEY); if (v && this._players().some((p) => p.entity === v) && v !== this._sel) { this._sel = v; this._npSig = null; this._updateNp?.(); } } catch (_) {}
+  }
+  disconnectedCallback() { clearInterval(this._tick); this._tick = null; window.removeEventListener("wp-media-select", this._selL); this._selL = null; }
+  set hass(hass) {
+    const first = !this._hass; this._hass = hass;
+    if (!this.shadowRoot) this.attachShadow({ mode: "open" });
+    this.toggleAttribute("dark", wpIsDark(hass, this._config));
+    if (first || !this._built) this._build();
+    const prof = this._profile().username;
+    if (prof !== this._prof) { this._prof = prof; this._stack = []; this._search = null; const si = this.shadowRoot.getElementById("q"); if (si) si.value = ""; this._renderHead(); this._loadLib(); }
+    this._updateNp();
+    if (this._sheet === "speakers") this._renderSheet();
+  }
+  get hass() { return this._hass; }
+  _players() { return this._config.players.map((p) => (typeof p === "string" ? { entity: p } : p)); }
+  _pname(p) { return p.name || this._hass?.states[p.entity]?.attributes.friendly_name || p.entity; }
+  _profiles() { return this._config.profiles?.length ? this._config.profiles : [{ name: "Default", username: "" }]; }
+  _profile() {
+    const ps = this._profiles(), ent = this._config.profile_entity && this._hass?.states[this._config.profile_entity];
+    const v = ent?.state || this._localProf;
+    return ps.find((p) => p.name === v || p.username === v) || ps[0];
+  }
+  _setProfile(p) {
+    if (this._config.profile_entity) this._hass.callService("input_select", "select_option", { entity_id: this._config.profile_entity, option: p.name });
+    else { this._localProf = p.name; this.hass = this._hass; }
+  }
+  _selEntity() {
+    const ps = this._players();
+    if (!this._sel) {
+      let saved = null; try { saved = localStorage.getItem(WPMU_SEL_KEY); } catch (_) {}
+      const h = this._hass;
+      this._sel = (ps.find((p) => p.entity === saved) || ps.find((p) => h.states[p.entity]?.state === "playing" && wpmuIsMa(h.states[p.entity])) || ps[0]).entity;
+    }
+    return this._sel;
+  }
+  _st() { return this._hass.states[this._selEntity()]; }
+  /* ---------- services ---------- */
+  async _ma(service, data, target) {
+    const r = await this._hass.callService("music_assistant", service, { config_entry_id: target ? undefined : this._config.config_entry_id, ...data }, target, false, true);
+    return r?.response;
+  }
+  _user() { const u = this._profile().username; return u ? { username: u } : {}; }
+  async _play(media_id, opts = {}) {
+    const ent = this._selEntity();
+    if (opts.shuffle != null) await this._hass.callService("media_player", "shuffle_set", { entity_id: ent, shuffle: opts.shuffle }).catch(() => {});
+    const data = { entity_id: ent, media_id, ...this._user() };
+    if (opts.media_type) data.media_type = opts.media_type;
+    if (opts.enqueue) data.enqueue = opts.enqueue;
+    if (opts.radio) data.radio_mode = true;
+    if (opts.start_item) data.start_item = opts.start_item;
+    this._toast(opts.enqueue === "next" ? "Playing next" : opts.enqueue === "add" ? "Added to queue" : opts.radio ? "Starting radio…" : "Starting…");
+    try { await this._hass.callService("music_assistant", "play_media", data); }
+    catch (e) { this._toast(`Couldn't play: ${e.message || e}`, true); }
+  }
+  _mp(service, extra = {}) { return this._hass.callService("media_player", service, { entity_id: this._selEntity(), ...extra }); }
+
+  /* ---------- skeleton ---------- */
+  _build() {
+    this._built = true;
+    const r = this.shadowRoot;
+    r.innerHTML = `<style>${WP_PALETTE}${WPMU_CSS}</style>
+      <div class="wrap">
+        <section class="card np" id="np">
+          <div class="npbg" id="npbg"></div>
+          <header class="nph"><div class="ttl">${icon("lu:audio-lines")}<h2>Now Playing</h2></div>
+            <button class="spk" data-act="speakers">${icon("lu:speaker")}<span id="spkname"></span>${icon("mdi:chevron-down", "dd")}</button></header>
+          <div class="stage" id="stage"></div>
+          <div class="meta" id="meta"></div>
+          <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
+          <div class="ctl" id="ctl"></div>
+          <div class="foot"><div class="vol">${icon("lu:volume-1")}<input type="range" min="0" max="100" step="1" id="vol"><b id="volv"></b></div>
+            <button class="pill" data-act="lyrics" id="lybtn">${icon("lu:mic-vocal")}Lyrics</button></div>
+          <div class="next" id="next"></div>
+        </section>
+        <section class="card lib" id="lib">
+          <header class="libh">
+            <div class="prof" id="prof"></div>
+            <label class="search">${icon("lu:search")}<input id="q" type="search" placeholder="Search songs, artists, albums, playlists" autocomplete="off" enterkeyhint="search"><button class="clr" data-act="clear" aria-label="Clear">${icon("lu:x")}</button></label>
+          </header>
+          <nav class="ltabs" id="ltabs"></nav>
+          <div class="body" id="body"></div>
+        </section>
+      </div>
+      <div id="sheet"></div><div class="toast" id="toast"></div>`;
+    r.addEventListener("click", (e) => this._click(e));
+    const vol = r.getElementById("vol");
+    vol.addEventListener("input", () => { this._volDrag = Date.now(); r.getElementById("volv").textContent = `${vol.value}%`; clearTimeout(this._volT); this._volT = setTimeout(() => this._mp("volume_set", { volume_level: vol.value / 100 }), 250); });
+    vol.addEventListener("change", () => { this._volDrag = Date.now(); });
+    const q = r.getElementById("q");
+    q.addEventListener("input", () => { clearTimeout(this._qT); const v = q.value.trim(); this._qT = setTimeout(() => this._doSearch(v), v.length > 1 ? 700 : 0); });
+    q.addEventListener("keydown", (e) => { if (e.key === "Enter") { clearTimeout(this._qT); this._doSearch(q.value.trim()); q.blur(); } });
+    this._renderHead();
+    this._npSig = null;
+    this._renderBody();
+  }
+  _set(id, html) { const el = this.shadowRoot.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } return el; }
+
+  /* ---------- now playing ---------- */
+  _updateNp() {
+    if (!this._built) return;
+    const s = this._st(), a = s?.attributes || {};
+    const active = wpmuActive(s);
+    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this.hasAttribute("dark")].join("|");
+    this._set("spkname", $esc(this._pname(this._players().find((p) => p.entity === this._sel) || { entity: this._sel })));
+    if (!this._volDrag || Date.now() - this._volDrag > 2500) {
+      const v = this.shadowRoot.getElementById("vol"), lv = Math.round((a.volume_level ?? 0) * 100);
+      if (v && +v.value !== lv) v.value = lv; this._set("volv", `${lv}%`);
+    }
+    if (sig === this._npSig) return;
+    const trackChanged = `${a.media_title}|${a.media_artist}` !== this._trackKey;
+    this._npSig = sig;
+    const art = active ? wpmuArt(s) : "";
+    this.shadowRoot.getElementById("npbg").style.backgroundImage = art ? `url("${art.replace(/"/g, "%22")}")` : "none";
+    if (!active) {
+      this._set("stage", `<div class="art empty">${icon("lu:music")}</div>`);
+      this._set("meta", `<b class="tt">Nothing playing</b><span class="ta">${s ? `${$esc(this._pname({ entity: this._sel }))} is ${s.state === "off" ? "off" : "idle"}` : "Speaker unavailable"}. Pick something from the library.</span>`);
+    } else {
+      if (this._showLyrics) { if (trackChanged || !this._ly || this._ly.key !== this._lyKey(s)) this._loadLyrics(s); else this._renderLyrics(); }
+      else this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
+      this._set("meta", `<b class="tt">${$esc(a.media_title)}</b><span class="ta">${$esc(a.media_artist || "")}${a.media_album_name ? ` · ${$esc(a.media_album_name)}` : ""}</span>`);
+    }
+    if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; this._loadNext(); }
+    const playing = s?.state === "playing";
+    const rep = a.repeat || "off";
+    this._set("ctl", `
+      <button class="cb ${a.shuffle ? "on" : ""}" data-act="shuffle" aria-label="Shuffle">${icon("lu:shuffle")}</button>
+      <button class="cb" data-act="prev" aria-label="Previous">${icon("lu:skip-back")}</button>
+      <button class="cb main" data-act="playpause" aria-label="${playing ? "Pause" : "Play"}">${icon(playing ? "lu:pause" : "lu:play")}</button>
+      <button class="cb" data-act="next" aria-label="Next">${icon("lu:skip-forward")}</button>
+      <button class="cb ${rep !== "off" ? "on" : ""}" data-act="repeat" aria-label="Repeat">${icon(rep === "one" ? "lu:repeat-1" : "lu:repeat")}</button>`);
+    this.shadowRoot.getElementById("lybtn").classList.toggle("on", !!this._showLyrics);
+    this.shadowRoot.getElementById("np").classList.toggle("idle", !active);
+    this._onTick();
+  }
+  _onTick() {
+    if (!this._built || !this._hass) return;
+    const s = this._st(); const a = s?.attributes || {};
+    const dur = num(a.media_duration), pos = wpmuActive(s) ? wpmuPos(s) : null;
+    const f = this.shadowRoot.getElementById("fill");
+    if (f) f.style.width = dur && pos != null ? `${(pos / dur) * 100}%` : "0%";
+    this._set("tpos", wpmuTime(pos)); this._set("tdur", wpmuTime(dur));
+    if (this._showLyrics && this._ly?.data?.synced) this._hiLyric(pos);
+  }
+  async _loadNext() {
+    const ent = this._sel, s = this._st();
+    if (!wpmuActive(s)) { this._set("next", ""); return; }
+    try {
+      const r = await this._hass.callService("music_assistant", "get_queue", {}, { entity_id: ent }, false, true);
+      const q = r?.response?.[ent]; if (ent !== this._sel) return;
+      const n = q?.next_item;
+      this._set("next", n ? `<span class="lbl">Up next</span>${n.media_item?.image ? `<img src="${$esc(n.media_item.image)}" alt="">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}` : "");
+    } catch (_) { this._set("next", ""); }
+  }
+  /* ---------- lyrics ---------- */
+  _lyKey(s) { return `${s.attributes.media_artist}|${s.attributes.media_title}`; }
+  async _loadLyrics(s) {
+    const key = this._lyKey(s), a = s.attributes;
+    this._ly = { key, data: undefined };
+    this._set("stage", `<div class="lyrics"><p class="lmsg">${icon("lu:mic-vocal")}Finding lyrics…</p></div>`);
+    const artist = (a.media_artist || "").split(/,| & | feat\.? /i)[0].trim();
+    const data = await wpmuLyrics(artist, (a.media_title || "").replace(/\s*[-(\[]\s*(remaster|live|feat|with)[^)\]]*[)\]]?/i, "").trim(), a.media_album_name, a.media_duration);
+    if (this._ly?.key !== key) return;
+    this._ly.data = data; this._ly.cur = -1;
+    this._renderLyrics();
+  }
+  _renderLyrics() {
+    const d = this._ly?.data;
+    if (!d || (!d.lines.length)) {
+      this._set("stage", `<div class="lyrics"><p class="lmsg">${icon("lu:mic-vocal")}${d?.instrumental ? "Instrumental" : "No lyrics found for this song"}</p></div>`);
+      return;
+    }
+    this._set("stage", `<div class="lyrics ${d.synced ? "sync" : "plain"}" id="lyr"><div class="lpad"></div>${d.lines.map((l, i) => `<p class="ll" data-i="${i}" ${d.synced ? `data-act="lyseek" data-t="${l.t}"` : ""}>${l.text ? $esc(l.text) : "♪"}</p>`).join("")}<div class="lpad"></div></div>`);
+    this._ly.cur = -1; this._onTick();
+  }
+  _hiLyric(pos) {
+    const d = this._ly.data; if (pos == null) return;
+    let i = -1; for (let k = 0; k < d.lines.length; k++) { if (d.lines[k].t <= pos + 0.3) i = k; else break; }
+    if (i === this._ly.cur) return;
+    this._ly.cur = i;
+    const box = this.shadowRoot.getElementById("lyr"); if (!box) return;
+    box.querySelectorAll(".ll.on").forEach((e) => e.classList.remove("on"));
+    const el = box.querySelector(`.ll[data-i="${i}"]`);
+    if (el) { el.classList.add("on"); box.scrollTo({ top: el.offsetTop - box.clientHeight / 2 + el.clientHeight / 2, behavior: "smooth" }); }
+  }
+
+  /* ---------- library header ---------- */
+  _renderHead() {
+    const h = this._hass; if (!h || !this._built) return;
+    const cur = this._profile();
+    this._set("prof", this._profiles().length > 1 ? this._profiles().map((p) => {
+      const pic = p.person && h.states[p.person]?.attributes.entity_picture;
+      return `<button class="pf ${p === cur ? "on" : ""}" data-prof="${$esc(p.name)}"><span class="pav">${pic ? `<img src="${$esc(pic)}" alt="">` : icon("lu:user-round")}</span>${$esc(p.name)}</button>`;
+    }).join("") : `<div class="ttl">${icon("lu:library")}<h2>Library</h2></div>`);
+    this._set("ltabs", WPMU_TABS.map((t) => `<button class="lt ${!this._search && this._tab === t.id ? "on" : ""}" data-tab="${t.id}">${icon(t.icon)}${t.name}</button>`).join(""));
+  }
+
+  /* ---------- library data ---------- */
+  _ck(tab) { return `${this._profile().username}|${tab}`; }
+  async _loadLib(more = false) {
+    const tab = this._tab, ck = this._ck(tab);
+    let c = this._cache.get(ck);
+    if (c && !more && Date.now() - c.at < 10 * 60000) { this._renderBody(); return; }
+    if (!c || !more) { c = { items: [], done: false, at: Date.now(), loading: true }; this._cache.set(ck, c); }
+    c.loading = true; this._renderBody();
+    try {
+      const p = WPMU_LIB[tab];
+      const res = await this._ma("get_library", { ...p, limit: WPMU_PAGE, offset: c.items.length, ...this._user() });
+      const items = res?.items || [];
+      c.items.push(...items); c.done = items.length < WPMU_PAGE; c.err = null;
+    } catch (e) { c.err = e.message || String(e); }
+    c.loading = false; c.at = Date.now();
+    if (this._ck(this._tab) === ck) this._renderBody();
+  }
+  async _doSearch(q) {
+    if (!q) { this._search = null; this._renderHead(); this._renderBody(); return; }
+    if (this._search?.q === q && this._search.res) return;
+    const tag = { q, loading: true }; this._search = tag; this._stack = [];
+    this._renderHead(); this._renderBody();
+    try { tag.res = await this._ma("search", { name: q, media_type: ["track", "artist", "album", "playlist"], limit: 8, ...this._user() }); }
+    catch (e) { tag.err = e.message || String(e); }
+    tag.loading = false;
+    if (this._search === tag) this._renderBody();
+  }
+  async _open(item) {
+    const det = { uri: item.uri, title: item.name, sub: item.sub || "", image: item.image, type: item.media_type, loading: true };
+    this._stack.push(det); this._renderBody();
+    const body = this.shadowRoot.getElementById("body"); if (body) body.scrollTop = 0;
+    try {
+      const r = await this._hass.callWS({ type: "media_player/browse_media", entity_id: this._selEntity(), media_content_id: item.uri, media_content_type: item.media_type });
+      det.children = r.children || []; det.image = det.image || r.thumbnail;
+    } catch (e) { det.err = e.message || String(e); }
+    det.loading = false;
+    if (this._stack.includes(det)) this._renderBody();
+  }
+
+  /* ---------- library rendering ---------- */
+  _tile(it, i, src) {
+    const img = it.image || it.thumbnail;
+    const sub = it.media_type === "album" ? wpmuArtists(it) : it.media_type === "artist" ? "Artist" : it.media_type === "playlist" ? "Playlist" : wpmuArtists(it);
+    return `<button class="tile ${it.media_type === "artist" ? "round" : ""}" data-open="${i}" data-src="${src}">
+      <span class="cov">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${icon(it.media_type === "artist" ? "lu:user-round" : it.media_type === "album" ? "lu:disc-3" : "lu:list-music")}</span>
+      <b>${$esc(it.name || "Untitled")}</b><small>${$esc(sub)}</small></button>`;
+  }
+  _row(t, i, src, n) {
+    const img = t.image || t.thumbnail;
+    const [ar, ti] = t.name != null ? [wpmuArtists(t), t.name] : wpmuSplit(t.title);
+    return `<div class="row" data-play="${i}" data-src="${src}">
+      ${n != null ? `<span class="rn">${n}</span>` : ""}
+      <span class="rimg">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${icon("lu:music")}</span>
+      <span class="rt"><b>${$esc(ti)}</b><small>${$esc(ar || t.album?.name || "")}</small></span>
+      <button class="more" data-more="${i}" data-src="${src}" aria-label="More">${icon("lu:ellipsis")}</button></div>`;
+  }
+  _renderBody() {
+    if (!this._built) return;
+    const body = this.shadowRoot.getElementById("body"); if (!body) return;
+    const spin = `<div class="msg">${icon("mdi:loading", "spin")}Loading…</div>`;
+    let html = "";
+    const det = this._stack[this._stack.length - 1];
+    if (det) {
+      const kids = det.children || [];
+      const tracks = kids.filter((k) => !k.can_expand && k.can_play), folders = kids.filter((k) => k.can_expand);
+      this._view = { tracks: tracks.map((k) => ({ ...k, uri: k.media_content_id })), folders: folders.map((k) => ({ uri: k.media_content_id, name: k.title, image: k.thumbnail, media_type: k.media_class === "album" ? "album" : k.media_class === "artist" ? "artist" : k.media_class === "playlist" ? "playlist" : k.media_content_type })) };
+      html = `<div class="det">
+        <div class="dh"><button class="back" data-act="back">${icon("lu:chevron-left")}</button>
+          <span class="dcov ${det.type === "artist" ? "round" : ""}">${det.image ? `<img src="${$esc(det.image)}" alt="">` : icon("lu:list-music")}</span>
+          <div class="dt"><small>${$esc(det.type === "playlist" ? "Playlist" : det.type === "album" ? "Album" : det.type === "artist" ? "Artist" : "")}</small><h3>${$esc(det.title || "Untitled")}</h3><span>${$esc(det.sub)}${tracks.length ? `${det.sub ? " · " : ""}${tracks.length} song${tracks.length === 1 ? "" : "s"}` : ""}</span>
+            <div class="dact"><button class="btn acc" data-act="playall">${icon("lu:play")}Play</button><button class="btn" data-act="shuffleall">${icon("lu:shuffle")}Shuffle</button>${det.type !== "playlist" ? `<button class="btn" data-act="radioall">${icon("lu:radio")}Radio</button>` : ""}</div></div></div>
+        ${det.loading ? spin : det.err ? `<div class="msg err">${$esc(det.err)}</div>` : ""}
+        ${folders.length ? `<div class="grid">${this._view.folders.map((f, i) => this._tile(f, i, "folders")).join("")}</div>` : ""}
+        ${tracks.length ? `<div class="rows">${this._view.tracks.map((t, i) => this._row(t, i, "tracks", i + 1)).join("")}</div>` : ""}
+      </div>`;
+    } else if (this._search) {
+      const s = this._search, r = s.res || {};
+      this._view = { tracks: r.tracks || [], artists: r.artists || [], albums: r.albums || [], playlists: r.playlists || [] };
+      const sec = (title, list, fn) => (list.length ? `<h4>${title}</h4>${fn(list)}` : "");
+      html = s.loading ? spin : s.err ? `<div class="msg err">${$esc(s.err)}</div>`
+        : !this._view.tracks.length && !this._view.artists.length && !this._view.albums.length && !this._view.playlists.length ? `<div class="msg">Nothing found for “${$esc(s.q)}”</div>`
+        : `<div class="srch">${sec("Songs", this._view.tracks, (l) => `<div class="rows">${l.map((t, i) => this._row(t, i, "tracks")).join("")}</div>`)}
+          ${sec("Artists", this._view.artists, (l) => `<div class="grid">${l.map((t, i) => this._tile(t, i, "artists")).join("")}</div>`)}
+          ${sec("Albums", this._view.albums, (l) => `<div class="grid">${l.map((t, i) => this._tile(t, i, "albums")).join("")}</div>`)}
+          ${sec("Playlists", this._view.playlists, (l) => `<div class="grid">${l.map((t, i) => this._tile(t, i, "playlists")).join("")}</div>`)}</div>`;
+    } else {
+      const c = this._cache.get(this._ck(this._tab));
+      const items = c?.items || [];
+      this._view = { items };
+      const isTracks = WPMU_LIB[this._tab].media_type === "track";
+      if (!c || (c.loading && !items.length)) html = spin;
+      else if (c.err && !items.length) html = `<div class="msg err">${$esc(c.err)}</div>`;
+      else if (!items.length) html = `<div class="msg">Nothing here yet</div>`;
+      else html = (isTracks ? `<div class="lhead"><button class="btn acc" data-act="playlist-tab">${icon("lu:play")}Play</button><button class="btn" data-act="shuffle-tab">${icon("lu:shuffle")}Shuffle</button><span>${items.length}${c.done ? "" : "+"} songs</span></div><div class="rows">${items.map((t, i) => this._row(t, i, "items")).join("")}</div>`
+        : `<div class="grid">${items.map((t, i) => this._tile(t, i, "items")).join("")}</div>`)
+        + (c.done ? "" : `<button class="btn moreb" data-act="loadmore">${c.loading ? "Loading…" : "Load more"}</button>`);
+    }
+    if (html !== this._bodyHtml) { this._bodyHtml = html; body.innerHTML = html; }
+  }
+  _item(src, i) { return (this._view?.[src] || [])[i]; }
+
+  /* ---------- sheets ---------- */
+  _renderSheet() {
+    const host = this.shadowRoot.getElementById("sheet"); if (!host) return;
+    if (!this._sheet) { host.innerHTML = ""; host._h = null; return; }
+    let inner = "";
+    if (this._sheet === "speakers") {
+      const h = this._hass, sel = this._selEntity(), selS = h.states[sel], selPlaying = wpmuActive(selS);
+      inner = `<header class="sh"><div class="ttl">${icon("lu:speaker")}<h2>Choose a speaker</h2></div><button class="x" data-act="close">${icon("lu:x")}</button></header>
+        <div class="spl">${this._players().map((p) => {
+          const s = h.states[p.entity], on = p.entity === sel, act = wpmuActive(s);
+          const st = !s || s.state === "unavailable" ? "Unavailable" : act ? `${s.state === "playing" ? "Playing" : "Paused"} · ${s.attributes.media_title}` : s.state === "off" ? "Off" : "Idle";
+          return `<div class="sp ${on ? "on" : ""} ${act ? "act" : ""}" data-pick="${$esc(p.entity)}">
+            <span class="spi">${icon(p.icon || (s?.attributes.mass_player_type === "group" ? "mdi:speaker-multiple" : "lu:speaker"))}</span>
+            <span class="spt"><b>${$esc(this._pname(p))}</b><small>${$esc(st)}</small></span>
+            ${!on && selPlaying && s && s.state !== "unavailable" ? `<button class="btn sm" data-move="${$esc(p.entity)}">${icon("lu:arrow-right-left")}Move music here</button>` : ""}
+            ${on ? icon("lu:check", "tick") : ""}</div>`;
+        }).join("")}</div>`;
+    } else if (this._sheet?.more) {
+      const it = this._sheet.more, [ar, ti] = it.name != null ? [wpmuArtists(it), it.name] : wpmuSplit(it.title);
+      inner = `<header class="sh"><div class="ttl"><span class="rimg big">${(it.image || it.thumbnail) ? `<img src="${$esc(it.image || it.thumbnail)}" alt="">` : icon("lu:music")}</span><div><h2>${$esc(ti)}</h2><p>${$esc(ar)}</p></div></div><button class="x" data-act="close">${icon("lu:x")}</button></header>
+        <div class="acts">
+          <button class="act" data-do="play">${icon("lu:play")}Play now</button>
+          <button class="act" data-do="next">${icon("lu:list-start")}Play next</button>
+          <button class="act" data-do="add">${icon("lu:list-end")}Add to queue</button>
+          <button class="act" data-do="radio">${icon("lu:radio")}Start radio</button>
+        </div>`;
+    }
+    const html = `<div class="scrim" data-act="close"></div><div class="sheet ${this._sheet === "speakers" ? "wide" : ""}">${inner}</div>`;
+    if (host._h !== html) { host._h = html; host.innerHTML = html; }
+  }
+  _toast(msg, bad) {
+    const t = this.shadowRoot?.getElementById("toast"); if (!t) return;
+    t.textContent = msg; t.classList.toggle("bad", !!bad); t.classList.add("show");
+    clearTimeout(this._toastT); this._toastT = setTimeout(() => t.classList.remove("show"), bad ? 5000 : 1800);
+  }
+
+  /* ---------- interaction ---------- */
+  _click(e) {
+    const g = (sel) => e.target.closest(sel);
+    let el;
+    if ((el = g("[data-prof]"))) { const p = this._profiles().find((x) => x.name === el.dataset.prof); if (p && p !== this._profile()) this._setProfile(p); return; }
+    if ((el = g("[data-tab]"))) {
+      this._tab = el.dataset.tab; this._stack = []; this._search = null;
+      const q = this.shadowRoot.getElementById("q"); if (q) q.value = "";
+      this._renderHead(); this._loadLib(); this.shadowRoot.getElementById("body").scrollTop = 0; return;
+    }
+    if ((el = g("[data-move]"))) { e.stopPropagation(); const to = el.dataset.move, from = this._selEntity(); this._sheet = null; this._renderSheet();
+      this._hass.callService("music_assistant", "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to }).then(() => this._toast("Moving music…")).catch((err) => this._toast(`Couldn't move: ${err.message || err}`, true));
+      this._sel = to; wpmuSelect(to); this._npSig = null; this._updateNp(); return; }
+    if ((el = g("[data-pick]"))) { this._sel = el.dataset.pick; wpmuSelect(this._sel); this._sheet = null; this._renderSheet(); this._npSig = null; this._updateNp(); return; }
+    if ((el = g("[data-do]"))) {
+      const it = this._sheet?.more, ctx = this._sheet?.ctx; this._sheet = null; this._renderSheet(); if (!it) return;
+      const d = el.dataset.do;
+      if (d === "play" && ctx) this._play(ctx.uri, { start_item: it.uri, shuffle: false });
+      else this._play(it.uri, { media_type: "track", enqueue: d === "next" ? "next" : d === "add" ? "add" : "play", radio: d === "radio" });
+      return;
+    }
+    if ((el = g("[data-more]"))) { e.stopPropagation(); const it = this._item(el.dataset.src, +el.dataset.more); const det = this._stack[this._stack.length - 1]; this._sheet = { more: it, ctx: el.dataset.src === "tracks" && det ? det : null }; this._renderSheet(); return; }
+    if ((el = g("[data-open]"))) { const it = this._item(el.dataset.src, +el.dataset.open); if (it) { this._scrollMem = this.shadowRoot.getElementById("body").scrollTop; this._open({ ...it, sub: it.media_type === "album" ? wpmuArtists(it) : "" }); } return; }
+    if ((el = g("[data-play]"))) {
+      const src = el.dataset.src, i = +el.dataset.play, it = this._item(src, i); if (!it) return;
+      const det = this._stack[this._stack.length - 1];
+      el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 500);
+      if (src === "tracks" && det) this._play(det.uri, { start_item: it.uri, shuffle: false });
+      else if (src === "items") this._play(this._view.items.slice(i, i + 100).map((x) => x.uri), { media_type: "track", shuffle: false });
+      else this._play(it.uri, { media_type: "track" });
+      return;
+    }
+    if ((el = g("[data-act]"))) {
+      const a = el.dataset.act, s = this._st();
+      switch (a) {
+        case "speakers": this._sheet = "speakers"; this._renderSheet(); break;
+        case "close": this._sheet = null; this._renderSheet(); break;
+        case "playpause": this._mp("media_play_pause"); break;
+        case "prev": this._mp("media_previous_track"); break;
+        case "next": this._mp("media_next_track"); break;
+        case "shuffle": this._mp("shuffle_set", { shuffle: !s?.attributes.shuffle }); break;
+        case "repeat": { const r = s?.attributes.repeat || "off"; this._mp("repeat_set", { repeat: r === "off" ? "all" : r === "all" ? "one" : "off" }); break; }
+        case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
+        case "lyseek": { const t = +el.dataset.t; if (isFinite(t)) this._mp("media_seek", { seek_position: Math.max(0, Math.floor(t)) }); break; }
+        case "lyrics": this._showLyrics = !this._showLyrics; this._ly = null; this._npSig = null; this._updateNp(); break;
+        case "clear": { const q = this.shadowRoot.getElementById("q"); q.value = ""; this._doSearch(""); break; }
+        case "back": this._stack.pop(); this._renderBody(); if (!this._stack.length && this._scrollMem != null) { this.shadowRoot.getElementById("body").scrollTop = this._scrollMem; } break;
+        case "loadmore": this._loadLib(true); break;
+        case "playall": case "shuffleall": case "radioall": { const d = this._stack[this._stack.length - 1]; if (d) this._play(d.uri, { media_type: d.type, shuffle: a === "shuffleall", radio: a === "radioall" }); break; }
+        case "playlist-tab": case "shuffle-tab": { const l = this._view.items || []; if (l.length) this._play(l.slice(0, 100).map((x) => x.uri), { media_type: "track", shuffle: a === "shuffle-tab" }); break; }
+      }
+    }
+  }
+}
+
+const WPMU_CSS = `
+  :host { display:block; height:100%; } * { box-sizing:border-box; } button { font: inherit; color: inherit; cursor: pointer; }
+  .wrap { height:100%; display:grid; grid-template-columns: minmax(360px, 0.82fr) minmax(0, 1.35fr); gap: var(--wp-gap); min-height: 0; }
+  .card { background: var(--wp-card); border:1px solid var(--wp-border); border-radius: var(--wp-radius); box-shadow: var(--wp-shadow); min-height: 0; }
+  .ttl { display:flex; gap: 10px; align-items:center; } .ttl > svg.lu, .ttl > ha-icon { --mdc-icon-size: 26px; color: var(--wp-accent); } h2 { margin:0; font-size: 22px; }
+  /* now playing */
+  .np { position: relative; overflow: hidden; padding: 16px 20px 14px; display:flex; flex-direction:column; gap: 10px; }
+  .npbg { position:absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(60px) saturate(1.3); opacity: .35; pointer-events:none; transition: background-image .6s; }
+  :host(:not([dark])) .npbg { opacity: .22; }
+  .np > *:not(.npbg) { position: relative; }
+  .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
+  .spk { display:flex; align-items:center; gap: 8px; min-width: 0; max-width: 62%; padding: 9px 14px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 16px; }
+  .spk span { overflow:hidden; text-overflow: ellipsis; white-space: nowrap; } .spk svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); } .spk .dd { --mdc-icon-size: 20px; color: var(--wp-muted); }
+  .stage { flex: 1 1 auto; min-height: 0; display:flex; align-items:center; justify-content:center; }
+  .art { height: 100%; max-height: 100%; aspect-ratio: 1; max-width: 100%; border-radius: 18px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); box-shadow: 0 18px 40px rgba(0,0,0,.35); display:grid; place-items:center; }
+  .art img { width:100%; height:100%; object-fit: cover; display:block; } .art svg.lu { --mdc-icon-size: 72px; color: var(--wp-faint); } .art.empty { box-shadow: none; }
+  .meta { display:flex; flex-direction:column; gap: 2px; min-height: 54px; text-align: center; }
+  .tt { font-size: 24px; font-weight: 800; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .ta { color: var(--wp-muted); font-size: 16px; font-weight: 600; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; }
+  .idle .ta { white-space: normal; }
+  .prog .bar { height: 26px; display:flex; align-items:center; cursor:pointer; } .prog .bar::before { content:""; position:absolute; left:0; right:0; height: 6px; border-radius: 3px; background: var(--wp-track); }
+  .prog .bar { position: relative; } .prog i { position: relative; display:block; height: 6px; border-radius: 3px; background: var(--wp-accent); width: 0; transition: width .5s linear; }
+  .prog i::after { content:""; position:absolute; right:-7px; top: 50%; width: 14px; height: 14px; border-radius: 50%; background: #fff; transform: translateY(-50%); box-shadow: 0 2px 6px rgba(0,0,0,.35); }
+  .idle .prog i::after { display:none; }
+  .times { display:flex; justify-content:space-between; color: var(--wp-muted); font-size: 13px; font-weight: 600; margin-top: -2px; }
+  .ctl { display:flex; justify-content:center; align-items:center; gap: 14px; }
+  .cb { width: 58px; height: 58px; border-radius: 50%; border: 1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 85%, transparent); display:grid; place-items:center; }
+  .cb svg.lu { --mdc-icon-size: 26px; } .cb.on { color: var(--wp-accent); border-color: var(--wp-border-hi); }
+  .cb.main { width: 78px; height: 78px; background: var(--wp-accent); color: #fff; border-color: transparent; box-shadow: 0 10px 24px color-mix(in srgb, var(--wp-accent) 45%, transparent); } .cb.main svg.lu { --mdc-icon-size: 34px; fill: currentColor; }
+  .cb:active, .btn:active, .pill:active, .tile:active, .row:active, .pf:active { transform: scale(.96); }
+  .foot { display:flex; align-items:center; gap: 12px; }
+  .vol { flex: 1; display:flex; align-items:center; gap: 10px; color: var(--wp-muted); } .vol svg.lu { --mdc-icon-size: 22px; flex: none; } .vol b { width: 44px; text-align: right; font-size: 14px; }
+  input[type=range] { flex:1; -webkit-appearance: none; appearance: none; height: 6px; border-radius: 3px; background: var(--wp-track); outline: none; }
+  input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; border-radius: 50%; background: #fff; border: 2px solid var(--wp-accent); box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+  .pill { display:flex; align-items:center; gap: 7px; padding: 10px 16px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 85%, transparent); font-weight: 700; font-size: 15px; }
+  .pill svg.lu { --mdc-icon-size: 19px; } .pill.on { background: var(--wp-accent); color: #fff; border-color: transparent; }
+  .next { display:flex; align-items:center; gap: 10px; min-height: 0; padding: 10px 12px; border-radius: 16px; background: color-mix(in srgb, var(--wp-card-2) 80%, transparent); border: 1px solid var(--wp-border); }
+  .next:empty { display:none; } .next .lbl { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--wp-muted); white-space: nowrap; }
+  .next img { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; flex: none; } .nx { flex: 1; min-width: 0; display:flex; flex-direction:column; } .nx b, .nx small { white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .nx b { font-size: 15px; } .nx small { color: var(--wp-muted); font-size: 13px; } .cnt { color: var(--wp-faint); font-size: 12px; font-weight: 700; white-space: nowrap; }
+  /* lyrics */
+  .lyrics { position: relative; width: 100%; height: 100%; overflow-y: auto; scrollbar-width: none; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+  .lyrics::-webkit-scrollbar { display: none; } .lpad { height: 40%; }
+  .ll { margin: 0; padding: 7px 6px; font-size: 24px; font-weight: 800; line-height: 1.25; text-align: center; color: var(--wp-faint); transition: color .3s, transform .3s; }
+  .sync .ll { cursor: pointer; } .ll.on { color: var(--wp-text); transform: scale(1.04); }
+  .plain .ll { color: var(--wp-text); font-size: 20px; font-weight: 700; padding: 4px 6px; }
+  .lmsg { height: 100%; margin: 0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap: 12px; color: var(--wp-muted); font-size: 18px; font-weight: 600; } .lmsg svg.lu { --mdc-icon-size: 44px; color: var(--wp-faint); }
+  /* library */
+  .lib { display:flex; flex-direction:column; overflow: hidden; }
+  .libh { display:flex; gap: 12px; align-items:center; padding: 14px 16px 10px; }
+  .prof { display:flex; gap: 6px; padding: 4px; border-radius: 999px; background: var(--wp-card-2); border: 1px solid var(--wp-border); flex: none; }
+  .pf { all: unset; cursor:pointer; display:flex; align-items:center; gap: 8px; padding: 5px 16px 5px 5px; border-radius: 999px; font-weight: 700; font-size: 16px; color: var(--wp-muted); }
+  .pf.on { background: var(--wp-accent); color: #fff; box-shadow: 0 6px 16px color-mix(in srgb, var(--wp-accent) 40%, transparent); }
+  .pav { width: 38px; height: 38px; border-radius: 50%; overflow:hidden; display:grid; place-items:center; background: var(--wp-card-hi); flex: none; } .pav img { width:100%; height:100%; object-fit: cover; } .pav svg.lu { --mdc-icon-size: 20px; }
+  .search { flex: 1; min-width: 0; display:flex; align-items:center; gap: 10px; padding: 0 8px 0 16px; height: 50px; border-radius: 999px; background: var(--wp-card-2); border: 1px solid var(--wp-border); color: var(--wp-muted); }
+  .search:focus-within { border-color: var(--wp-border-hi); } .search svg.lu { --mdc-icon-size: 21px; flex: none; }
+  .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 17px; color: var(--wp-text); } .search input::-webkit-search-cancel-button { display:none; }
+  .clr { all: unset; cursor:pointer; width: 36px; height: 36px; border-radius: 50%; display:grid; place-items:center; } .search:not(:focus-within) input:placeholder-shown ~ .clr { visibility: hidden; }
+  .ltabs { display:flex; gap: 8px; padding: 0 16px 12px; overflow-x: auto; scrollbar-width: none; flex: none; } .ltabs::-webkit-scrollbar { display:none; }
+  .lt { display:flex; align-items:center; gap: 7px; padding: 10px 16px; border-radius: 999px; border: 1px solid var(--wp-border); background: var(--wp-card-2); font-weight: 700; font-size: 15px; white-space: nowrap; color: var(--wp-muted); }
+  .lt svg.lu { --mdc-icon-size: 18px; } .lt.on { color: var(--wp-accent); border-color: var(--wp-border-hi); background: color-mix(in srgb, var(--wp-accent) 12%, var(--wp-card-2)); }
+  .body { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 16px 18px; overscroll-behavior: contain; }
+  .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 14px; }
+  .tile { all: unset; cursor:pointer; display:flex; flex-direction:column; gap: 4px; min-width: 0; }
+  .cov { position: relative; aspect-ratio: 1; border-radius: 14px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); display:grid; place-items:center; }
+  .cov img { position:absolute; inset:0; width:100%; height:100%; object-fit: cover; z-index: 1; } .cov svg.lu { --mdc-icon-size: 40px; color: var(--wp-faint); }
+  .round .cov { border-radius: 50%; } .tile b { font-size: 15px; font-weight: 700; line-height: 1.2; margin-top: 4px; display:-webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow:hidden; } .tile small { color: var(--wp-muted); font-size: 13px; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .round b, .round small { text-align: center; }
+  .rows { display:flex; flex-direction:column; }
+  .row { display:flex; align-items:center; gap: 12px; padding: 7px 6px; border-radius: 12px; cursor:pointer; } .row + .row { border-top: 1px solid var(--wp-border); } .row.hit { background: color-mix(in srgb, var(--wp-accent) 16%, transparent); }
+  .rn { width: 26px; text-align: right; color: var(--wp-faint); font-weight: 700; font-size: 14px; flex: none; }
+  .rimg { position: relative; width: 48px; height: 48px; border-radius: 10px; overflow:hidden; background: var(--wp-card-2); display:grid; place-items:center; flex: none; } .rimg img { position:absolute; inset:0; width:100%; height:100%; object-fit: cover; z-index: 1; } .rimg svg.lu { --mdc-icon-size: 22px; color: var(--wp-faint); }
+  .rimg.big { width: 56px; height: 56px; }
+  .rt { flex: 1; min-width: 0; display:flex; flex-direction:column; } .rt b, .rt small { white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .rt b { font-size: 16px; } .rt small { color: var(--wp-muted); font-size: 14px; }
+  .more { all: unset; cursor:pointer; width: 46px; height: 46px; border-radius: 50%; display:grid; place-items:center; color: var(--wp-muted); flex: none; } .more svg.lu { --mdc-icon-size: 22px; }
+  .btn { display:inline-flex; align-items:center; gap: 8px; padding: 11px 18px; border-radius: 999px; border: 1px solid var(--wp-border); background: var(--wp-card-2); font-weight: 700; font-size: 15px; }
+  .btn svg.lu { --mdc-icon-size: 19px; } .btn.acc { background: var(--wp-accent); color: #fff; border-color: transparent; } .btn.acc svg.lu { fill: currentColor; } .btn.sm { padding: 8px 12px; font-size: 13px; }
+  .moreb { display:flex; margin: 16px auto 0; }
+  .lhead { display:flex; align-items:center; gap: 10px; padding: 2px 0 10px; } .lhead span { margin-left: auto; color: var(--wp-muted); font-weight: 600; font-size: 14px; }
+  .msg { display:flex; flex-direction:column; align-items:center; gap: 10px; padding: 60px 20px; color: var(--wp-muted); font-size: 17px; font-weight: 600; text-align: center; } .msg.err { color: var(--wp-bad); }
+  .spin { --mdc-icon-size: 34px; animation: wpmuspin 1s linear infinite; } @keyframes wpmuspin { to { transform: rotate(360deg); } }
+  .srch h4 { margin: 14px 0 8px; font-size: 18px; } .srch h4:first-child { margin-top: 2px; }
+  .det .dh { display:flex; align-items:flex-end; gap: 16px; padding: 4px 0 14px; }
+  .back { all: unset; cursor:pointer; align-self:flex-start; width: 46px; height: 46px; border-radius: 50%; display:grid; place-items:center; background: var(--wp-card-2); border: 1px solid var(--wp-border); flex: none; } .back svg.lu { --mdc-icon-size: 24px; }
+  .dcov { width: 150px; height: 150px; border-radius: 16px; overflow:hidden; background: var(--wp-card-2); display:grid; place-items:center; flex: none; box-shadow: 0 12px 28px rgba(0,0,0,.3); } .dcov img { width:100%; height:100%; object-fit: cover; } .dcov.round { border-radius: 50%; } .dcov svg.lu { --mdc-icon-size: 48px; color: var(--wp-faint); }
+  .dt { min-width: 0; display:flex; flex-direction:column; gap: 3px; } .dt small { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--wp-muted); }
+  .dt h3 { margin: 0; font-size: 26px; line-height: 1.15; display:-webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow:hidden; } .dt > span { color: var(--wp-muted); font-weight: 600; font-size: 14px; }
+  .dact { display:flex; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+  .det .grid { margin-bottom: 18px; }
+  /* sheets */
+  .scrim { position: fixed; inset: 0; background: rgba(3,8,20,.55); backdrop-filter: blur(6px); z-index: 20; animation: wpmuf .2s; }
+  .sheet { position: fixed; z-index: 21; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(560px, 92vw); max-height: 86vh; overflow:auto; background: var(--wp-card); border:1px solid var(--wp-border); border-radius: 28px; box-shadow: 0 30px 80px rgba(0,0,0,.45); padding-bottom: 18px; animation: wpmup .22s cubic-bezier(.2,.9,.3,1.2); }
+  .sheet.wide { width: min(720px, 92vw); } :host(:not([dark])) .sheet { background: #fff; }
+  @keyframes wpmuf { from { opacity: 0; } } @keyframes wpmup { from { opacity: 0; transform: translate(-50%,-50%) scale(.96); } }
+  .sh { display:flex; justify-content:space-between; align-items:center; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--wp-border); } .sh .ttl { min-width: 0; } .sh h2 { font-size: 21px; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .sh p { margin: 2px 0 0; color: var(--wp-muted); font-weight: 600; }
+  .x { width: 54px; height: 54px; border-radius: 50%; border:1px solid var(--wp-border); background: var(--wp-card-2); display:grid; place-items:center; flex: none; } .x svg.lu { --mdc-icon-size: 24px; }
+  .spl { display:flex; flex-direction:column; gap: 8px; padding: 16px 18px 0; }
+  .sp { display:flex; align-items:center; gap: 14px; padding: 14px 16px; border-radius: 18px; border: 1px solid var(--wp-border); background: var(--wp-card-2); cursor:pointer; }
+  .sp.on { border-color: var(--wp-accent); box-shadow: var(--wp-glow); }
+  .spi { width: 46px; height: 46px; border-radius: 14px; display:grid; place-items:center; background: var(--wp-card-hi); color: var(--wp-muted); flex: none; } .spi svg.lu, .spi ha-icon { --mdc-icon-size: 24px; } .sp.act .spi { color: var(--wp-ok); }
+  .spt { flex: 1; min-width: 0; display:flex; flex-direction:column; } .spt b { font-size: 18px; } .spt small { color: var(--wp-muted); font-size: 14px; font-weight: 600; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .sp.act .spt small { color: var(--wp-ok); }
+  .tick { --mdc-icon-size: 26px; color: var(--wp-accent); }
+  .acts { display:grid; grid-template-columns: 1fr 1fr; gap: 10px; padding: 18px 20px 4px; }
+  .act { display:flex; align-items:center; gap: 10px; padding: 18px; border-radius: 16px; border: 1px solid var(--wp-border); background: var(--wp-card-2); font-weight: 700; font-size: 17px; } .act svg.lu { --mdc-icon-size: 22px; color: var(--wp-accent); }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 20px); opacity: 0; pointer-events:none; z-index: 30; padding: 12px 20px; border-radius: 999px; background: var(--wp-text); color: var(--wp-card); font-weight: 700; font-size: 16px; transition: opacity .2s, transform .2s; }
+  :host([dark]) .toast { background: #eaf0fc; color: #0f1a2e; } .toast.show { opacity: 1; transform: translate(-50%, 0); } .toast.bad { background: var(--wp-bad); color: #fff; }
+`;
+customElements.define("wp-media", WpMedia);

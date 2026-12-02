@@ -293,9 +293,52 @@ customElements.define("wp-power-flow", WpPowerFlow);
 /* ---------------- wp-side: climate summary · people · TV ---------------- */
 const TV_ACTIVE = ["playing", "paused", "on", "idle", "buffering"];
 class WpSide extends WpBase {
+  connectedCallback() { if (this._hass) { this._sig = null; this._render(); } }
+  disconnectedCallback() { clearInterval(this._musI); this._musI = null; clearTimeout(this._musT); }
   _ids() {
     const c = this._config;
-    return [...(c.rooms || []).flatMap((r) => [r.climate, r.temperature, r.humidity, r.target_entity]), c.house_temperature, c.house_humidity, ...(c.hot_water ? Object.values(c.hot_water) : []), ...(c.people || []).map((p) => p.entity), c.tv?.media_player, c.theme_entity];
+    return [...(c.rooms || []).flatMap((r) => [r.climate, r.temperature, r.humidity, r.target_entity]), c.house_temperature, c.house_humidity, ...(c.hot_water ? Object.values(c.hot_water) : []), ...(c.people || []).map((p) => p.entity), c.tv?.media_player, c.theme_entity, ...(c.music?.players || [])];
+  }
+  /* Music Assistant mini player: any configured MA speaker that is playing wins over the TV controls.
+   * A paused speaker stays for music.paused_linger seconds (default 300) so it can be resumed, unless the TV is on. */
+  _music(tvOn) {
+    const m = this._config.music, h = this._hass; if (!m?.players?.length) return null;
+    const list = m.players.map((e) => h.states[e]).filter((s) => s && wpmuIsMa(s) && s.attributes.media_title);
+    const byNew = (a, b) => Date.parse(b.last_changed) - Date.parse(a.last_changed);
+    const playing = list.filter((s) => s.state === "playing" || s.state === "buffering").sort(byNew);
+    clearTimeout(this._musT);
+    if (playing.length) return { s: playing[0], more: playing.length - 1 };
+    const linger = (m.paused_linger ?? 300) * 1000;
+    if (tvOn || !linger) return null;
+    const paused = list.filter((s) => s.state === "paused" && Date.now() - Date.parse(s.last_changed) < linger).sort(byNew)[0];
+    if (paused) { this._musT = setTimeout(() => { this._sig = null; this._render(); }, linger - (Date.now() - Date.parse(paused.last_changed)) + 500); return { s: paused, more: 0 }; }
+    return null;
+  }
+  _musicHtml(mu) {
+    const s = mu.s, a = s.attributes, playing = s.state === "playing" || s.state === "buffering", m = this._config.music;
+    const art = wpmuArt(s), dur = num(a.media_duration), pos = wpmuPos(s);
+    return `<section class="card tv mus">
+      <div class="tvc">
+        <div class="tvtop"><div class="tvtx">
+          <div class="tvh">${icon("lu:audio-lines")}<span>${$esc(a.friendly_name)} · ${playing ? "Playing" : "Paused"}${mu.more ? ` · +${mu.more} more` : ""}</span></div>
+          <b class="tvt">${$esc(a.media_title)}</b><small>${$esc(a.media_artist || a.media_album_name || "")}</small>
+        </div>${art ? `<img class="tvart sq" src="${$esc(art)}" alt="" onerror="this.remove()">` : ""}</div>
+        <div class="mprog"><i id="mfill" style="width:${dur ? Math.min(100, (pos / dur) * 100).toFixed(2) : 0}%"></i></div>
+        <div class="tvb">
+          <button class="rb" data-mu="media_previous_track">${icon("mdi:skip-previous")}</button>
+          <button class="rb main" data-mu="media_play_pause">${icon(playing ? "mdi:pause" : "mdi:play")}</button>
+          <button class="rb" data-mu="media_next_track">${icon("mdi:skip-next")}</button>
+          <button class="rb" data-mu="volume_down">${icon("mdi:volume-minus")}</button>
+          <button class="rb" data-mu="volume_up">${icon("mdi:volume-plus")}</button>
+          <button class="rb wide" data-mopen="${$esc(s.entity_id)}">${icon("lu:music")}Open</button>
+        </div>
+      </div></section>`;
+  }
+  _musTick() {
+    const mu = this._mu, f = this.shadowRoot?.getElementById("mfill");
+    if (!mu || !f) return;
+    const s = this._hass.states[mu.s.entity_id], d = num(s?.attributes.media_duration);
+    if (s && d) f.style.width = `${Math.min(100, (wpmuPos(s) / d) * 100).toFixed(2)}%`;
   }
   _render() {
     const h = this._hass, c = this._config;
@@ -307,8 +350,12 @@ class WpSide extends WpBase {
       this._main = r.getElementById("main"); this._lastHtml = null;
     }
     if (this._pm) this._pmUpdate();
-    const html = `<div class="col">${this._climateHtml()}${this._peopleHtml()}${tvOn ? this._tvHtml(tv) : ""}</div>
-      ${this._tvModal && tvOn ? this._remoteHtml(tv) : ""}`;
+    const mu = this._music(tvOn); this._mu = mu;
+    const showTv = tvOn && !mu;
+    if (mu && !this._musI) this._musI = setInterval(() => this._musTick(), 1000);
+    if (!mu && this._musI) { clearInterval(this._musI); this._musI = null; }
+    const html = `<div class="col">${this._climateHtml()}${this._peopleHtml()}${mu ? this._musicHtml(mu) : showTv ? this._tvHtml(tv) : ""}</div>
+      ${this._tvModal && showTv ? this._remoteHtml(tv) : ""}`;
     if (html === this._lastHtml) return;
     this._lastHtml = html; this._main.innerHTML = html;
     this._bind();
@@ -460,6 +507,8 @@ class WpSide extends WpBase {
       if (s === "turn_off") { this._tvModal = false; this._sig = null; this._render(); }
     }));
     r.querySelectorAll("[data-rc]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); this._call("remote", "send_command", { entity_id: c.tv.remote, command: el.dataset.rc }); }));
+    r.querySelectorAll("[data-mu]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); if (this._mu) this._call("media_player", el.dataset.mu, { entity_id: this._mu.s.entity_id }); }));
+    r.querySelectorAll("[data-mopen]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); wpmuSelect(el.dataset.mopen); this._go(c.music?.path || "/wall-panel/media"); }));
     r.querySelectorAll("[data-src]").forEach((el) => el.addEventListener("click", (e) => { e.stopPropagation(); this._call("media_player", "select_source", { entity_id: c.tv.media_player, source: el.dataset.src }); }));
   }
 }
@@ -502,6 +551,8 @@ const WP_SIDE_CSS = `
   .tv { position: relative; overflow:hidden; padding: 0; min-height: 150px; flex: none; }
   .tvtop { display:flex; align-items:flex-start; gap: 12px; }
   .tvtx { flex: 1; min-width: 0; display:flex; flex-direction:column; gap: 2px; }
+  .tvart.sq { width: 74px; max-width: 74px; } .mus .tvh ha-icon, .mus .tvh svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); }
+  .mprog { height: 4px; border-radius: 2px; background: var(--wp-track); margin: 8px 0 2px; overflow: hidden; } .mprog i { display:block; height: 100%; background: var(--wp-accent); transition: width 1s linear; }
   .tvart { flex: none; height: 74px; width: auto; max-width: 132px; object-fit: cover; border-radius: 10px; border: 1px solid var(--wp-border); box-shadow: 0 4px 14px rgba(0,0,0,.25); background: var(--wp-card-2); }
   .tvc { position: relative; padding: 14px 16px; display:flex; flex-direction:column; gap: 2px; }
   .tvh { display:flex; align-items:center; gap: 8px; color: var(--wp-muted); font-size: 14px; font-weight: 600; } .tvh ha-icon { --mdc-icon-size: 20px; color: var(--wp-accent); }
