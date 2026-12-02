@@ -155,7 +155,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.13.0";
+const WP_VERSION = "0.13.1";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -1761,33 +1761,57 @@ if (!customElements.get("wp-power-flow")) customElements.define("wp-power-flow",
 const TV_ACTIVE = ["playing", "paused", "on", "idle", "buffering"];
 class WpSide extends WpBase {
   connectedCallback() { if (this._hass) { this._sig = null; this._render(); } }
-  disconnectedCallback() { clearInterval(this._musI); this._musI = null; clearTimeout(this._musT); }
+  disconnectedCallback() { clearInterval(this._musI); this._musI = null; clearTimeout(this._musT); clearTimeout(this._tvT); }
   _ids() {
     const c = this._config;
     return [...(c.rooms || []).flatMap((r) => [r.climate, r.temperature, r.humidity, r.target_entity]), c.house_temperature, c.house_humidity, ...(c.hot_water ? Object.values(c.hot_water) : []), ...(c.people || []).map((p) => p.entity), c.tv?.media_player, c.theme_entity, ...(c.music?.players || [])];
   }
   /* Music Assistant mini player: any configured MA speaker that is playing wins over the TV controls.
-   * A paused speaker stays for music.paused_linger seconds (default 300) so it can be resumed, unless the TV is on. */
-  _music(tvOn) {
+   * When music pauses or stops, the player stays for music.linger seconds (default 30), then gives way to the TV or nothing.
+   * A stopped speaker often clears its track details, so the last playing state is kept to show what was playing. */
+  _music() {
     const m = this._config.music, h = this._hass; if (!m?.players?.length) return null;
-    const list = m.players.map((e) => h.states[e]).filter((s) => s && wpmuIsMa(s) && s.attributes.media_title);
+    const now = Date.now(), seen = (this._musSeen ||= {});
+    const all = m.players.map((e) => h.states[e]).filter((s) => s && wpmuIsMa(s));
+    const isPlay = (s) => s.state === "playing" || s.state === "buffering";
+    all.forEach((s) => { if (isPlay(s) && s.attributes.media_title) seen[s.entity_id] = { t: now, s }; });
     const byNew = (a, b) => Date.parse(b.last_changed) - Date.parse(a.last_changed);
-    const playing = list.filter((s) => s.state === "playing" || s.state === "buffering").sort(byNew);
+    const playing = all.filter((s) => isPlay(s) && s.attributes.media_title).sort(byNew);
     clearTimeout(this._musT);
     if (playing.length) return { s: playing[0], more: playing.length - 1 };
-    const linger = (m.paused_linger ?? 300) * 1000;
-    if (tvOn || !linger) return null;
-    const paused = list.filter((s) => s.state === "paused" && Date.now() - Date.parse(s.last_changed) < linger).sort(byNew)[0];
-    if (paused) { this._musT = setTimeout(() => { this._sig = null; this._render(); }, linger - (Date.now() - Date.parse(paused.last_changed)) + 500); return { s: paused, more: 0 }; }
-    return null;
+    const linger = (m.linger ?? m.paused_linger ?? 30) * 1000;
+    if (!linger) return null;
+    // when it stopped: the state change, if it left playing while this card wasn't watching; otherwise the last time it was seen playing
+    const cand = all.map((s) => {
+      const k = seen[s.entity_id], since = Date.parse(s.last_changed);
+      const stopAt = k ? Math.max(k.t, since) : s.state === "paused" ? since : null;
+      return stopAt != null && now - stopAt < linger ? { s, stopAt, shown: s.attributes.media_title ? s : k?.s } : null;
+    }).filter((x) => x && x.shown).sort((a, b) => b.stopAt - a.stopAt)[0];
+    if (!cand) return null;
+    this._musT = setTimeout(() => { this._sig = null; this._render(); }, linger - (now - cand.stopAt) + 300);
+    return { s: cand.s, show: cand.shown, more: 0 };
+  }
+  /* The TV controls stay for tv.linger seconds (default 30) after the TV turns off. */
+  _tvShown(tv) {
+    clearTimeout(this._tvT);
+    if (!tv) return false;
+    const now = Date.now();
+    if (TV_ACTIVE.includes(tv.state)) { this._tvSeen = { t: now, s: tv }; return true; }
+    const linger = (this._config.tv.linger ?? 30) * 1000; if (!linger) return false;
+    const since = Date.parse(tv.last_changed);
+    const offAt = this._tvSeen ? Math.max(this._tvSeen.t, since) : tv.state === "off" ? since : null;
+    if (offAt == null || now - offAt >= linger) return false;
+    this._tvT = setTimeout(() => { this._sig = null; this._render(); }, linger - (now - offAt) + 300);
+    return true;
   }
   _musicHtml(mu) {
-    const s = mu.s, a = s.attributes, playing = s.state === "playing" || s.state === "buffering", m = this._config.music;
-    const art = wpmuArt(s), dur = num(a.media_duration), pos = wpmuPos(s);
+    const s = mu.s, a = (mu.show || s).attributes, playing = s.state === "playing" || s.state === "buffering", m = this._config.music;
+    const stLabel = playing ? "Playing" : s.state === "paused" ? "Paused" : "Stopped";
+    const art = wpmuArt(mu.show || s), dur = num(a.media_duration), pos = mu.show && mu.show !== s ? wpmuPos(mu.show) : wpmuPos(s);
     return `<section class="card tv mus">
       <div class="tvc">
         <div class="tvtop"><div class="tvtx">
-          <div class="tvh">${icon("lu:audio-lines")}<span>${$esc(a.friendly_name)} · ${playing ? "Playing" : "Paused"}${mu.more ? ` · +${mu.more} more` : ""}</span></div>
+          <div class="tvh">${icon("lu:audio-lines")}<span>${$esc(a.friendly_name)} · ${stLabel}${mu.more ? ` · +${mu.more} more` : ""}</span></div>
           <b class="tvt">${$esc(a.media_title)}</b><small>${$esc(a.media_artist || a.media_album_name || "")}</small>
         </div>${art ? `<img class="tvart sq" src="${$esc(art)}" alt="" onerror="this.remove()">` : ""}</div>
         <div class="mprog"><i id="mfill" style="width:${dur ? Math.min(100, (pos / dur) * 100).toFixed(2) : 0}%"></i></div>
@@ -1810,14 +1834,14 @@ class WpSide extends WpBase {
   _render() {
     const h = this._hass, c = this._config;
     const tv = c.tv && h.states[c.tv.media_player];
-    const tvOn = tv && TV_ACTIVE.includes(tv.state);
+    const tvOn = this._tvShown(tv);
     const r = this.shadowRoot;
     if (!this._main) {
       r.innerHTML = `<style>${WP_PALETTE}${WP_SIDE_CSS}</style><div id="main"></div><div id="pmap"></div>`;
       this._main = r.getElementById("main"); this._lastHtml = null;
     }
     if (this._pm) this._pmUpdate();
-    const mu = this._music(tvOn); this._mu = mu;
+    const mu = this._music(); this._mu = mu;
     const showTv = tvOn && !mu;
     if (mu && !this._musI) this._musI = setInterval(() => this._musTick(), 1000);
     if (!mu && this._musI) { clearInterval(this._musI); this._musI = null; }
@@ -1927,7 +1951,16 @@ class WpSide extends WpBase {
     }).join("")}</div>`;
   }
   _tvHtml(tv) {
-    const a = tv.attributes; const playing = tv.state === "playing";
+    const off = !TV_ACTIVE.includes(tv.state), a = off ? { ...(this._tvSeen?.s.attributes || {}), ...tv.attributes } : tv.attributes;
+    const playing = tv.state === "playing";
+    if (off) return `<section class="card tv off">
+      <div class="tvc">
+        <div class="tvtop"><div class="tvtx">
+          <div class="tvh">${icon("mdi:television-off")}<span>${$esc(this._config.tv.name || a.friendly_name)} · Off</span></div>
+          <b class="tvt">Turned off</b><small>${$esc(this._tvSeen?.s.attributes.app_name || "")}</small>
+        </div></div>
+        <div class="tvb"><button class="rb wide" data-tv="turn_on">${icon("mdi:power")}Turn on</button></div>
+      </div></section>`;
     return `<section class="card tv">
       <div class="tvc">
         <div class="tvtop"><div class="tvtx">
@@ -2016,6 +2049,7 @@ const WP_SIDE_CSS = `
   .pi { flex:1; min-width: 0; display:flex; flex-direction:column; } .pi b { font-size: 19px; } .pi span { font-size: 15px; font-weight: 600; line-height: 1.2; padding-right: 4px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; } .home .pi span { color: var(--wp-ok); } .away .pi span { color: var(--wp-warn); }
   .pi small { color: var(--wp-muted); font-size: 13px; } .pin { color: var(--wp-muted); position: absolute; top: 10px; right: 10px; --mdc-icon-size: 19px; }
   .tv { position: relative; overflow:hidden; padding: 0; min-height: 150px; flex: none; }
+  .tv.off .tvt { color: var(--wp-muted); } .tv.off .tvh ha-icon { color: var(--wp-muted); }
   .tvtop { display:flex; align-items:flex-start; gap: 12px; }
   .tvtx { flex: 1; min-width: 0; display:flex; flex-direction:column; gap: 2px; }
   .tvart.sq { width: 74px; max-width: 74px; } .mus .tvh ha-icon, .mus .tvh svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); }
