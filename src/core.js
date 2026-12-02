@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.12.2";
+const WP_VERSION = "0.12.3";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -185,7 +185,9 @@ class WpPage extends HTMLElement {
     this._markActive();
     const tabs = root.querySelector(".tabs");
     this._fitRO?.disconnect();
-    if (window.ResizeObserver) { this._fitRO = new ResizeObserver(() => this._fitTabs()); this._fitRO.observe(tabs); }
+    // Watch the bar and every tab: web fonts and icons load after the first layout and widen the tabs without resizing the bar.
+    if (window.ResizeObserver) { this._fitRO = new ResizeObserver(() => this._fitTabs()); [tabs, ...tabs.children].forEach((el) => this._fitRO.observe(el)); }
+    document.fonts?.ready?.then(() => this._fitTabs());
     this._updateClock();
     // child cards
     const helpers = await window.loadCardHelpers();
