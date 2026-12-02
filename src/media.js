@@ -90,7 +90,7 @@ class WpMedia extends WpBase {
     // pick up a speaker chosen on another tab (mini player "Open") while this card was off screen
     const v = wpmuHandoff(); if (v && this._players().some((p) => p.entity === v) && v !== this._sel) { this._sel = v; this._npSig = null; this._updateNp?.(); }
   }
-  disconnectedCallback() { cancelAnimationFrame(this._vizRaf); this._vizRaf = null; clearInterval(this._tick); this._tick = null; window.removeEventListener("wp-media-select", this._selL); this._selL = null; }
+  disconnectedCallback() { cancelAnimationFrame(this._vizRaf); this._vizRaf = null; this._vizClose(); clearTimeout(this._vizOffT); clearInterval(this._tick); this._tick = null; window.removeEventListener("wp-media-select", this._selL); this._selL = null; }
   set hass(hass) {
     const first = !this._hass; this._hass = hass;
     if (!this.shadowRoot) this.attachShadow({ mode: "open" });
@@ -221,43 +221,131 @@ class WpMedia extends WpBase {
     this.shadowRoot.getElementById("fsbtn")?.setAttribute("aria-label", this._full ? "Back to library" : "Full screen");
     this._npSig = null; this._updateNp();
   }
-  /* Full-screen level meter. The music plays on the speakers, not the tablet, so there is no signal to measure here:
-   * this is an animated visualiser that moves while the speaker plays and settles when it stops. */
+  /* ---------- full-screen meter ----------
+   * Real levels from Music Assistant's MilkDrop Visualizer plugin: its relay (/milkdrop_visualizer on the MA webserver)
+   * streams the waveform MA is decoding for the speaker, 1024 samples per frame, stamped with the server time the audio
+   * is heard. The tablet syncs its clock to the server, holds the frames until they are due and runs a small FFT on
+   * each one: about 40 frames a second, nothing heavy. The meter only appears while real frames arrive; it connects
+   * only while it is on screen and the speaker plays, and needs visualizer_token (an MA token) in the card config. */
+  _vizWanted() {
+    return !!this._config.visualizer_token && !this._vizAuthFail && this._full && !this.shadowRoot.getElementById("wrap")?.classList.contains("lyon")
+      && this._st()?.state === "playing" && !!this._st()?.attributes.active_queue && document.visibilityState !== "hidden";
+  }
   _vizSync() {
-    const on = this._full && !this.shadowRoot.getElementById("wrap")?.classList.contains("lyon") && !matchMedia("(prefers-reduced-motion: reduce)").matches;
-    this._vizPlay = on && this._st()?.state === "playing";
-    if (on && !this._vizRaf) { this._vizT0 = this._vizT0 || performance.now(); this._vizRaf = requestAnimationFrame((t) => this._vizFrame(t)); }
+    const want = this._vizWanted(), pid = want ? this._st().attributes.active_queue : null, r = this._rel;
+    if (want && (!r || r.pid !== pid)) { this._vizClose(); this._vizOpen(pid); }
+    if (!want && r) {                                   // let a short pause or track change ride, then hang up
+      clearTimeout(this._vizOffT); this._vizOffT = setTimeout(() => { if (!this._vizWanted()) this._vizClose(); }, 8000);
+    } else clearTimeout(this._vizOffT);
+    if (this._rel && !this._vizRaf) this._vizRaf = requestAnimationFrame((t) => this._vizFrame(t));
+  }
+  _vizBase() {
+    if (this._config.ma_url) return this._config.ma_url.replace(/\/$/, "");
+    try { return new URL(this._st()?.attributes.entity_picture || Object.values(this._hass.states).find((x) => wpmuIsMa(x) && x.attributes.entity_picture)?.attributes.entity_picture).origin; } catch (_) { return ""; }
+  }
+  _vizOpen(pid) {
+    const base = this._vizBase(); if (!base) return;
+    const rel = this._rel = { pid, frames: [], sync: [], live: false, timers: [] };
+    const ws = rel.ws = new WebSocket(`${base.replace(/^http/, "ws")}/milkdrop_visualizer?player=${encodeURIComponent(pid)}`);
+    ws.binaryType = "arraybuffer";
+    const nowUs = () => Math.round(performance.now() * 1000);
+    const ping = () => ws.readyState === 1 && ws.send(JSON.stringify({ type: "client/time", payload: { client_transmitted: nowUs() } }));
+    ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token: this._config.visualizer_token }));
+    ws.onmessage = (ev) => {
+      if (typeof ev.data === "string") {
+        let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+        if (m.type === "auth_ok") { let n = 0; const burst = setInterval(() => { ping(); if (++n >= 8) { clearInterval(burst); rel.timers.push(setInterval(ping, 5000)); } }, 250); rel.timers.push(burst); }
+        else if (m.type === "server/time" && m.payload) {
+          const p = m.payload, t4 = nowUs(); if (![p.client_transmitted, p.server_received, p.server_transmitted].every(Number.isFinite)) return;
+          rel.sync.push({ off: (p.server_received - p.client_transmitted + (p.server_transmitted - t4)) / 2, d: (t4 - p.client_transmitted - (p.server_transmitted - p.server_received)) / 2 });
+          if (rel.sync.length > 40) rel.sync.shift();
+          rel.off = rel.sync.reduce((a, b) => (b.d < a.d ? b : a)).off;
+        } else if (m.type === "stream/clear" || m.type === "stream/end") rel.frames = [];
+        return;
+      }
+      const buf = ev.data; if (buf.byteLength !== 9 + 1024) return;      // waveform frames only (type 22); beats are ignored
+      const v = new DataView(buf); if (v.getUint8(0) !== 22) return;
+      const ts = Number(v.getBigInt64(1, false)), f = rel.frames;
+      if (f.length && ts < f[f.length - 1].ts) { const i = f.findIndex((x) => x.ts > ts); f.splice(i < 0 ? f.length : i, 0, { ts, s: new Uint8Array(buf, 9) }); }
+      else f.push({ ts, s: new Uint8Array(buf, 9) });
+      if (f.length > 4096) f.splice(0, f.length - 4096);                  // frames arrive up to ~100 s ahead of the speaker
+    };
+    ws.onclose = (ev) => {
+      rel.timers.forEach((t) => clearInterval(t)); if (this._rel !== rel) return;
+      this._rel = null; this._vizShow(false);
+      if (ev.code === 4001) { this._vizAuthFail = true; return; }          // bad token: stop trying
+      setTimeout(() => this._vizSync(), 3000);
+    };
+  }
+  _vizClose() { const r = this._rel; this._rel = null; if (r) { r.timers.forEach((t) => clearInterval(t)); try { r.ws.close(); } catch (_) {} } this._vizShow(false); }
+  _vizShow(on) { this.shadowRoot.getElementById("wrap")?.classList.toggle("vizon", !!on); }
+  // 1024-point FFT (radix-2, in place) with tables built once.
+  _fft(re, im) {
+    const N = re.length, T = (this._fftT ||= (() => { const rev = new Uint16Array(N), c = new Float32Array(N / 2), s = new Float32Array(N / 2), bits = Math.log2(N);
+      for (let i = 0; i < N; i++) { let x = i, r = 0; for (let b = 0; b < bits; b++) { r = (r << 1) | (x & 1); x >>= 1; } rev[i] = r; }
+      for (let i = 0; i < N / 2; i++) { c[i] = Math.cos((-2 * Math.PI * i) / N); s[i] = Math.sin((-2 * Math.PI * i) / N); }
+      const win = new Float32Array(N); for (let i = 0; i < N; i++) win[i] = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (N - 1));
+      return { rev, c, s, win }; })());
+    for (let i = 0; i < N; i++) { const j = T.rev[i]; if (j > i) { let t = re[i]; re[i] = re[j]; re[j] = t; t = im[i]; im[i] = im[j]; im[j] = t; } }
+    for (let size = 2; size <= N; size <<= 1) {
+      const half = size >> 1, step = N / size;
+      for (let i = 0; i < N; i += size) for (let j = 0, k = 0; j < half; j++, k += step) {
+        const a = i + j, b = a + half, tr = re[b] * T.c[k] - im[b] * T.s[k], ti = re[b] * T.s[k] + im[b] * T.c[k];
+        re[b] = re[a] - tr; im[b] = im[a] - ti; re[a] += tr; im[a] += ti;
+      }
+    }
   }
   _vizFrame(t) {
     this._vizRaf = null;
-    const c = this.shadowRoot.getElementById("viz"); if (!c || !this.isConnected) return;
-    const W = c.clientWidth, H = c.clientHeight; if (!W || !H) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
-    const N = Math.max(24, Math.min(64, Math.floor(W / 14))), v = this._viz ||= { lv: [], pk: [], ph: [] };
-    if (v.lv.length !== N) { v.lv = Array(N).fill(0); v.pk = Array(N).fill(0); v.ph = Array.from({ length: N }, () => [Math.random() * 6.3, Math.random() * 6.3, Math.random() * 6.3]); }
-    if (!v.col || (v.colAt = (v.colAt || 0) + 1) % 90 === 0) { const cs = getComputedStyle(this); v.col = cs.getPropertyValue("--wp-accent").trim() || "#2563eb"; v.trk = cs.getPropertyValue("--wp-track").trim() || "rgba(128,128,128,.2)"; }
-    const sec = (t - this._vizT0) / 1000, beat = Math.pow(Math.max(0, Math.cos(sec * Math.PI * 2 * 2)), 6);   // ~120 bpm pulse
+    const rel = this._rel, c = this.shadowRoot.getElementById("viz"); if (!c || !this.isConnected) return;
+    const v = this._viz ||= { lv: [], pk: [], re: new Float32Array(1024), im: new Float32Array(1024), lastTs: 0 };
+    let frame = null;
+    if (rel && rel.off != null) {                                          // newest frame that is due now
+      const now = performance.now() * 1000 + rel.off, f = rel.frames; let i = 0;
+      while (i < f.length && f[i].ts <= now) i++;
+      if (i) { frame = f[i - 1]; f.splice(0, i - 1); if (now - frame.ts > 250000) frame = null; }
+    }
+    const W = c.clientWidth, H = c.clientHeight, N = Math.max(24, Math.min(56, Math.floor((W || 600) / 14)));
+    if (v.lv.length !== N) { v.lv = Array(N).fill(0); v.pk = Array(N).fill(0); v.edges = null; }
+    let target = null;
+    if (frame && frame.ts !== v.lastTs) {
+      v.lastTs = frame.ts; const T = this._fftT, re = v.re, im = v.im;
+      for (let i = 0; i < 1024; i++) { re[i] = ((frame.s[i] - 128) / 128) * (T ? T.win[i] : 1); im[i] = 0; }
+      this._fft(re, im);
+      if (!v.edges) {                                                     // log-spaced bands, 40 Hz – 16 kHz at 44.1 kHz
+        v.edges = []; for (let b = 0; b <= N; b++) v.edges.push(Math.max(1, Math.round((40 * Math.pow(16000 / 40, b / N)) / (44100 / 1024))));
+      }
+      target = [];
+      for (let b = 0; b < N; b++) {
+        const lo = v.edges[b], hi = Math.max(lo + 1, v.edges[b + 1]); let p = 0;
+        for (let k = lo; k < hi && k < 512; k++) p = Math.max(p, re[k] * re[k] + im[k] * im[k]);
+        const db = 10 * Math.log10(p / (256 * 256) + 1e-12) + 4.5 * Math.log2((v.edges[b] + 1) / 2);   // +4.5 dB/oct tilt so highs show
+        target.push(Math.min(1, Math.max(0, (db + 58) / 52)));
+      }
+      if (!rel.live) { rel.live = true; this._vizShow(true); }
+    }
     let moving = false;
     for (let i = 0; i < N; i++) {
-      const x = i / (N - 1), [a, b, d] = v.ph[i];
-      const shape = 0.95 - 0.55 * x + 0.12 * Math.sin(x * 9);                       // fuller lows, lighter highs
-      const n = 0.5 + 0.22 * Math.sin(sec * (2.1 + x * 3) + a) + 0.16 * Math.sin(sec * (5.3 + x * 7) + b) + 0.12 * Math.sin(sec * (11 + x * 13) + d);
-      const target = this._vizPlay ? Math.min(1, shape * (0.35 + 0.65 * n) * (0.78 + 0.22 * beat * (1 - x))) : 0;
-      v.lv[i] += (target - v.lv[i]) * (target > v.lv[i] ? 0.45 : 0.12);             // quick attack, slow release
-      v.pk[i] = Math.max(v.lv[i], v.pk[i] - 0.012);
+      const tg = target ? target[i] : frame ? v.lv[i] : 0;
+      v.lv[i] += (tg - v.lv[i]) * (tg > v.lv[i] ? 0.6 : 0.18);           // fast attack, gentle release
+      v.pk[i] = Math.max(v.lv[i], v.pk[i] - 0.008);
       if (v.lv[i] > 0.004 || v.pk[i] > 0.004) moving = true;
     }
-    const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
-    const gap = 5, bw = (W - gap * (N - 1)) / N, r = Math.min(bw / 2, 4), base = H - 2;
-    const grad = g.createLinearGradient(0, H, 0, 0); grad.addColorStop(0, v.col); grad.addColorStop(1, wpmuMix(v.col, 0.5));
-    for (let i = 0; i < N; i++) {
-      const x = i * (bw + gap), h = Math.max(4, v.lv[i] * (H - 10));
-      g.fillStyle = v.trk; g.beginPath(); g.roundRect(x, base - 4, bw, 4, 2); g.fill();
-      g.fillStyle = grad; g.beginPath(); g.roundRect(x, base - h, bw, h, r); g.fill();
-      if (v.pk[i] > 0.02) { g.fillStyle = v.col; g.globalAlpha = 0.7; g.fillRect(x, base - v.pk[i] * (H - 10) - 6, bw, 2.5); g.globalAlpha = 1; }
+    if (W && H) {
+      const dpr = window.devicePixelRatio || 1;
+      if (c.width !== Math.round(W * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+      if (!v.col || (v.colAt = (v.colAt || 0) + 1) % 120 === 0) { const cs = getComputedStyle(this); v.col = cs.getPropertyValue("--wp-accent").trim() || "#2563eb"; v.trk = cs.getPropertyValue("--wp-track").trim() || "rgba(128,128,128,.2)"; }
+      const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
+      const gap = 5, bw = (W - gap * (N - 1)) / N, r = Math.min(bw / 2, 4), base = H - 2, top = H - 10;
+      const grad = g.createLinearGradient(0, H, 0, 0); grad.addColorStop(0, v.col); grad.addColorStop(1, wpmuMix(v.col, 0.5));
+      for (let i = 0; i < N; i++) {
+        const x = i * (bw + gap), h = Math.max(4, v.lv[i] * top);
+        g.fillStyle = v.trk; g.beginPath(); g.roundRect(x, base - 4, bw, 4, 2); g.fill();
+        g.fillStyle = grad; g.beginPath(); g.roundRect(x, base - h, bw, h, r); g.fill();
+        if (v.pk[i] > 0.02) { g.fillStyle = v.col; g.globalAlpha = 0.7; g.fillRect(x, base - v.pk[i] * top - 6, bw, 2.5); g.globalAlpha = 1; }
+      }
     }
-    if ((this._vizPlay || moving) && this._full) this._vizRaf = requestAnimationFrame((tt) => this._vizFrame(tt));
+    if (this._rel || moving) this._vizRaf = requestAnimationFrame((tt) => this._vizFrame(tt));
   }
   _set(id, html) { const el = this.shadowRoot.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } return el; }
 
@@ -376,7 +464,7 @@ class WpMedia extends WpBase {
       const lossless = fid ? fid === "lossless" || fid === "hi_res" : /^(flac|alac|wav|aiff?|pcm|wavpack|ape|dsf|dff)/.test(ct);
       if (lossless) {
         const bits = num(af.bit_depth), rate = num(af.sample_rate);
-        info = { id: wpmuItemId(uri), hi: fid ? fid === "hi_res" : (bits > 16 || rate > 48000), fmt: ct.toUpperCase(), bits, rate };
+        info = { id: wpmuItemId(uri), hi: rate > 48000, fmt: ct.toUpperCase(), bits, rate };   // "Hi-Res" only above 48 kHz
       }
     }
     const k = JSON.stringify(info); if (k === this._qualK) return;
@@ -384,8 +472,10 @@ class WpMedia extends WpBase {
   }
   _qualHtml(a) {
     const q = this._qual; if (!q || q.id !== wpmuItemId(a.media_content_id || "")) return "";
-    const det = [q.fmt, q.bits ? `${q.bits}-bit` : "", q.rate ? `${+(q.rate / 1000).toFixed(1)} kHz` : ""].filter(Boolean).join(" · ");
-    return `<span class="qual ${q.hi ? "hi" : ""}" title="${$esc(det)}">${icon("lu:audio-lines")}<b>${q.hi ? "Hi-Res Lossless" : "Lossless"}</b><small>${$esc(det)}</small></span>`;
+    const det = [q.bits ? `${q.bits}-bit` : "", q.rate ? `${+(q.rate / 1000).toFixed(1)} kHz` : ""].filter(Boolean).join(" / ");
+    // Apple Lossless mark (public domain on Wikimedia Commons), loaded at runtime and drawn as a mask in the theme colour
+    const logo = this._config.lossless_logo ?? "https://upload.wikimedia.org/wikipedia/commons/0/0d/Apple_Lossless_logo.svg";
+    return `<span class="qual ${q.hi ? "hi" : ""}" title="${$esc([q.fmt, det].filter(Boolean).join(" · "))}">${logo ? `<i class="qlogo" style="--ql:url('${$esc(logo)}')"></i>` : ""}<b>${q.hi ? "Hi-Res Lossless" : "Lossless"}</b>${det ? `<small>${$esc(det)}</small>` : ""}</span>`;
   }
   async _loadQueue() {
     const ent = this._sel;
@@ -788,11 +878,10 @@ const WPMU_CSS = `
   .ttl { display:flex; gap: 10px; align-items:center; } .ttl > svg.lu, .ttl > ha-icon { --mdc-icon-size: 26px; color: var(--wp-accent); } h2 { margin:0; font-size: 22px; }
   /* now playing */
   .np { position: relative; overflow: hidden; padding: 16px 20px 14px; display:flex; flex-direction:column; gap: 10px; }
-  .qual { align-self: center; display:inline-flex; align-items:center; gap: 7px; margin-top: 8px; padding: 5px 12px 5px 9px; border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--wp-accent) 45%, transparent); background: color-mix(in srgb, var(--wp-accent) 10%, transparent); color: var(--wp-accent); }
-  .qual svg.lu { --mdc-icon-size: 15px; } .qual b { font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; }
-  .qual small { font-size: 12px; font-weight: 700; color: var(--wp-muted); }
-  .qual.hi { border-color: transparent; background: linear-gradient(135deg, #f59e0b, #ef4444); color: #fff; } .qual.hi small { color: rgba(255,255,255,.85); }
+  .qual { align-self: center; display:inline-flex; align-items:center; gap: 7px; margin-top: 8px; padding: 5px 12px 5px 10px; border-radius: 8px;
+    border: 1px solid var(--wp-border); background: var(--wp-card-2); color: var(--wp-text); }
+  .qlogo { width: 25px; height: 15px; background: currentColor; -webkit-mask: var(--ql) center / contain no-repeat; mask: var(--ql) center / contain no-repeat; }
+  .qual b { font-size: 13px; font-weight: 700; letter-spacing: .01em; } .qual small { font-size: 12px; font-weight: 600; color: var(--wp-muted); }
   .wrap.full .qual { align-self: flex-start; }
   .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
@@ -810,7 +899,7 @@ const WPMU_CSS = `
   .wrap.full .nph { grid-area: head; } .wrap.full .stage { grid-area: stage; justify-content: flex-end; } .wrap.full .meta { grid-area: meta; text-align: left; gap: 6px; }
   .wrap.full .prog { grid-area: prog; } .wrap.full .ctl { grid-area: ctl; gap: 20px; } .wrap.full .foot { grid-area: foot; } .wrap.full .next { grid-area: next; }
   .lyrbox { display: none; min-height: 0; }
-  .viz { display: none; } .wrap.full:not(.lyon) .viz { display: block; grid-area: viz; width: 100%; height: 96px; }
+  .viz { display: none; } .wrap.full.vizon:not(.lyon) .viz { display: block; grid-area: viz; width: 100%; height: 96px; }
   .wrap.full.lyon .np { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto;
     grid-template-areas: "head head" "stage meta" "stage lyr" "stage prog" "stage ctl" "stage foot" "stage next"; row-gap: 12px; }
   .wrap.full.lyon .lyrbox { display:block; grid-area: lyr; }
