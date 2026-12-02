@@ -105,5 +105,7 @@ const WP_LUCIDE = {
 "users-round": "<path d=\"M18 21a8 8 0 0 0-16 0\" /><circle cx=\"10\" cy=\"8\" r=\"5\" /><path d=\"M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3\" />",
 "user-round": "<circle cx=\"12\" cy=\"8\" r=\"5\" /><path d=\"M20 21a8 8 0 0 0-16 0\" />",
 "headphones": "<path d=\"M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3\" />",
-"list-end": "<path d=\"M16 5H3\" /><path d=\"M16 12H3\" /><path d=\"M9 19H3\" /><path d=\"m16 16-3 3 3 3\" /><path d=\"M21 5v12a2 2 0 0 1-2 2h-6\" />"
+"list-end": "<path d=\"M16 5H3\" /><path d=\"M16 12H3\" /><path d=\"M9 19H3\" /><path d=\"m16 16-3 3 3 3\" /><path d=\"M21 5v12a2 2 0 0 1-2 2h-6\" />",
+"maximize-2": "<path d=\"M15 3h6v6\" /><path d=\"m21 3-7 7\" /><path d=\"m3 21 7-7\" /><path d=\"M9 21H3v-6\" />",
+"minimize-2": "<path d=\"m14 10 7-7\" /><path d=\"M20 10h-6V4\" /><path d=\"m3 21 7-7\" /><path d=\"M4 14h6v6\" />"
 };

@@ -17,7 +17,10 @@ const wpmuArt = (s) => s?.attributes.entity_picture_local || s?.attributes.entit
 const wpmuArtists = (it) => (it?.artists || []).map((x) => x.name).filter(Boolean).join(", ");
 // "Artist - Title" (browse_media track titles) → [artist, title]
 const wpmuSplit = (t) => { const i = (t || "").indexOf(" - "); return i > 0 ? [t.slice(0, i), t.slice(i + 3)] : ["", t || ""]; };
-function wpmuSelect(entity) { try { localStorage.setItem(WPMU_SEL_KEY, entity); } catch (_) {} window.dispatchEvent(new CustomEvent("wp-media-select", { detail: { entity } })); }
+// Hand a speaker to the Media tab (the Overview mini player's Open). The Media tab otherwise starts on its default_player,
+// so the stored choice only counts for a few seconds.
+function wpmuSelect(entity) { try { localStorage.setItem(WPMU_SEL_KEY, JSON.stringify({ e: entity, t: Date.now() })); } catch (_) {} window.dispatchEvent(new CustomEvent("wp-media-select", { detail: { entity } })); }
+function wpmuHandoff() { try { const v = JSON.parse(localStorage.getItem(WPMU_SEL_KEY) || "null"); return v && Date.now() - v.t < 15000 ? v.e : null; } catch (_) { return null; } }
 
 /* ---------- lyrics (LRCLIB, the same source Music Assistant uses) ---------- */
 const wpmuLyricsCache = new Map();
@@ -78,7 +81,7 @@ class WpMedia extends WpBase {
     if (!this._selL) { this._selL = (e) => { if (this._players().some((p) => p.entity === e.detail.entity)) { this._sel = e.detail.entity; this._npSig = null; this._updateNp(); } }; window.addEventListener("wp-media-select", this._selL); }
     if (!this._tick) this._tick = setInterval(() => this._onTick(), 500);
     // pick up a speaker chosen on another tab (mini player "Open") while this card was off screen
-    try { const v = localStorage.getItem(WPMU_SEL_KEY); if (v && this._players().some((p) => p.entity === v) && v !== this._sel) { this._sel = v; this._npSig = null; this._updateNp?.(); } } catch (_) {}
+    const v = wpmuHandoff(); if (v && this._players().some((p) => p.entity === v) && v !== this._sel) { this._sel = v; this._npSig = null; this._updateNp?.(); }
   }
   disconnectedCallback() { clearInterval(this._tick); this._tick = null; window.removeEventListener("wp-media-select", this._selL); this._selL = null; }
   set hass(hass) {
@@ -93,6 +96,8 @@ class WpMedia extends WpBase {
   }
   get hass() { return this._hass; }
   _players() { return this._config.players.map((p) => (typeof p === "string" ? { entity: p } : p)); }
+  // The speaker's icon: its dashboard icon, else the icon set for it in Music Assistant (ma_icon), else MA's default speaker.
+  _picon(p) { return p.icon || `ma:${p.ma_icon || "speaker"}`; }
   _pname(p) { return p.name || this._hass?.states[p.entity]?.attributes.friendly_name || p.entity; }
   _profiles() { return this._config.profiles?.length ? this._config.profiles : [{ name: "Default", username: "" }]; }
   _profile() {
@@ -107,9 +112,8 @@ class WpMedia extends WpBase {
   _selEntity() {
     const ps = this._players();
     if (!this._sel) {
-      let saved = null; try { saved = localStorage.getItem(WPMU_SEL_KEY); } catch (_) {}
-      const h = this._hass;
-      this._sel = (ps.find((p) => p.entity === saved) || ps.find((p) => h.states[p.entity]?.state === "playing" && wpmuIsMa(h.states[p.entity])) || ps[0]).entity;
+      const hand = wpmuHandoff(), def = this._config.default_player;
+      this._sel = (ps.find((p) => p.entity === hand) || ps.find((p) => p.entity === def) || ps[0]).entity;
     }
     return this._sel;
   }
@@ -139,11 +143,12 @@ class WpMedia extends WpBase {
     this._built = true;
     const r = this.shadowRoot;
     r.innerHTML = `<style>${WP_PALETTE}${WPMU_CSS}</style>
-      <div class="wrap">
+      <div class="wrap" id="wrap">
         <section class="card np" id="np">
           <div class="npbg" id="npbg"></div>
           <header class="nph"><div class="ttl">${icon("lu:audio-lines")}<h2>Now Playing</h2></div>
-            <button class="spk" data-act="speakers">${icon("lu:speaker")}<span id="spkname"></span>${icon("mdi:chevron-down", "dd")}</button></header>
+            <div class="nphr"><button class="spk" data-act="speakers"><span id="spkico"></span><span id="spkname"></span>${icon("mdi:chevron-down", "dd")}</button>
+            <button class="fs" data-act="full" id="fsbtn" aria-label="Full screen"></button></div></header>
           <div class="stage" id="stage"></div>
           <div class="meta" id="meta"></div>
           <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
@@ -173,6 +178,14 @@ class WpMedia extends WpBase {
     this._npSig = null;
     this._renderBody();
   }
+  // Full-screen player: Now Playing takes the whole card area (the nav bar stays); "Library" brings the song picker back.
+  _setFull(on) {
+    this._full = !!on;
+    this.shadowRoot.getElementById("wrap")?.classList.toggle("full", this._full);
+    this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
+    this.shadowRoot.getElementById("fsbtn")?.setAttribute("aria-label", this._full ? "Back to library" : "Full screen");
+    if (this._showLyrics) this._ly && this._renderLyrics();
+  }
   _set(id, html) { const el = this.shadowRoot.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } return el; }
 
   /* ---------- now playing ---------- */
@@ -181,7 +194,9 @@ class WpMedia extends WpBase {
     const s = this._st(), a = s?.attributes || {};
     const active = wpmuActive(s);
     const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this.hasAttribute("dark")].join("|");
-    this._set("spkname", $esc(this._pname(this._players().find((p) => p.entity === this._sel) || { entity: this._sel })));
+    const curP = this._players().find((p) => p.entity === this._sel) || { entity: this._sel };
+    this._set("spkname", $esc(this._pname(curP))); this._set("spkico", icon(this._picon(curP)));
+    this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
     if (!this._volDrag || Date.now() - this._volDrag > 2500) {
       const v = this.shadowRoot.getElementById("vol"), lv = Math.round((a.volume_level ?? 0) * 100);
       if (v && +v.value !== lv) v.value = lv; this._set("volv", `${lv}%`);
@@ -388,7 +403,7 @@ class WpMedia extends WpBase {
           const s = h.states[p.entity], on = p.entity === sel, act = wpmuActive(s);
           const st = !s || s.state === "unavailable" ? "Unavailable" : act ? `${s.state === "playing" ? "Playing" : "Paused"} · ${s.attributes.media_title}` : s.state === "off" ? "Off" : "Idle";
           return `<div class="sp ${on ? "on" : ""} ${act ? "act" : ""}" data-pick="${$esc(p.entity)}">
-            <span class="spi">${icon(p.icon || (s?.attributes.mass_player_type === "group" ? "mdi:speaker-multiple" : "lu:speaker"))}</span>
+            <span class="spi">${icon(this._picon(p))}</span>
             <span class="spt"><b>${$esc(this._pname(p))}</b><small>${$esc(st)}</small></span>
             ${!on && selPlaying && s && s.state !== "unavailable" ? `<button class="btn sm" data-move="${$esc(p.entity)}">${icon("lu:arrow-right-left")}Move music here</button>` : ""}
             ${on ? icon("lu:check", "tick") : ""}</div>`;
@@ -424,8 +439,8 @@ class WpMedia extends WpBase {
     }
     if ((el = g("[data-move]"))) { e.stopPropagation(); const to = el.dataset.move, from = this._selEntity(); this._sheet = null; this._renderSheet();
       this._hass.callService("music_assistant", "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to }).then(() => this._toast("Moving music…")).catch((err) => this._toast(`Couldn't move: ${err.message || err}`, true));
-      this._sel = to; wpmuSelect(to); this._npSig = null; this._updateNp(); return; }
-    if ((el = g("[data-pick]"))) { this._sel = el.dataset.pick; wpmuSelect(this._sel); this._sheet = null; this._renderSheet(); this._npSig = null; this._updateNp(); return; }
+      this._sel = to; this._npSig = null; this._updateNp(); return; }
+    if ((el = g("[data-pick]"))) { this._sel = el.dataset.pick; this._sheet = null; this._renderSheet(); this._npSig = null; this._updateNp(); return; }
     if ((el = g("[data-do]"))) {
       const it = this._sheet?.more, ctx = this._sheet?.ctx; this._sheet = null; this._renderSheet(); if (!it) return;
       const d = el.dataset.do;
@@ -456,6 +471,7 @@ class WpMedia extends WpBase {
         case "repeat": { const r = s?.attributes.repeat || "off"; this._mp("repeat_set", { repeat: r === "off" ? "all" : r === "all" ? "one" : "off" }); break; }
         case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
         case "lyseek": { const t = +el.dataset.t; if (isFinite(t)) this._mp("media_seek", { seek_position: Math.max(0, Math.floor(t)) }); break; }
+        case "full": this._setFull(!this._full); break;
         case "lyrics": this._showLyrics = !this._showLyrics; this._ly = null; this._npSig = null; this._updateNp(); break;
         case "clear": { const q = this.shadowRoot.getElementById("q"); q.value = ""; this._doSearch(""); break; }
         case "back": this._stack.pop(); this._renderBody(); if (!this._stack.length && this._scrollMem != null) { this.shadowRoot.getElementById("body").scrollTop = this._scrollMem; } break;
@@ -479,6 +495,25 @@ const WPMU_CSS = `
   .np > *:not(.npbg) { position: relative; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
   .spk { display:flex; align-items:center; gap: 8px; min-width: 0; max-width: 62%; padding: 9px 14px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 16px; }
+  .nphr { display:flex; align-items:center; gap: 8px; min-width: 0; justify-content: flex-end; flex: 1; }
+  .nphr .spk { max-width: none; min-width: 0; }
+  #spkico { display:contents; }
+  .fs { flex: none; display:flex; align-items:center; gap: 7px; height: 44px; min-width: 44px; justify-content:center; padding: 0 12px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 15px; }
+  .fs svg.lu { --mdc-icon-size: 20px; } .fs:active { transform: scale(.95); }
+  /* full-screen player */
+  .wrap.full { grid-template-columns: minmax(0, 1fr); } .wrap.full .lib { display: none; }
+  .wrap.full .np { display:grid; padding: 22px 34px 26px; column-gap: 48px; row-gap: 14px;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto auto auto auto auto 1fr;
+    grid-template-areas: "head head" "stage ." "stage meta" "stage prog" "stage ctl" "stage foot" "stage next" "stage ."; }
+  .wrap.full .nph { grid-area: head; } .wrap.full .stage { grid-area: stage; justify-content: flex-end; } .wrap.full .meta { grid-area: meta; text-align: left; gap: 6px; }
+  .wrap.full .prog { grid-area: prog; } .wrap.full .ctl { grid-area: ctl; gap: 20px; } .wrap.full .foot { grid-area: foot; } .wrap.full .next { grid-area: next; }
+  .wrap.full .tt { font-size: 40px; white-space: normal; display:-webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.1; }
+  .wrap.full .ta { font-size: 21px; white-space: normal; }
+  .wrap.full .cb { width: 68px; height: 68px; } .wrap.full .cb svg.lu { --mdc-icon-size: 30px; }
+  .wrap.full .cb.main { width: 96px; height: 96px; } .wrap.full .cb.main svg.lu { --mdc-icon-size: 42px; }
+  .wrap.full .times { font-size: 15px; } .wrap.full .art { border-radius: 24px; }
+  .wrap.full .ll { font-size: 32px; } .wrap.full .plain .ll { font-size: 24px; }
+  .wrap.full .npbg { opacity: .45; } :host(:not([dark])) .wrap.full .npbg { opacity: .28; }
   .spk span { overflow:hidden; text-overflow: ellipsis; white-space: nowrap; } .spk svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); } .spk .dd { --mdc-icon-size: 20px; color: var(--wp-muted); }
   .stage { flex: 1 1 auto; min-height: 0; display:flex; align-items:center; justify-content:center; }
   .art { height: 100%; max-height: 100%; aspect-ratio: 1; max-width: 100%; border-radius: 18px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); box-shadow: 0 18px 40px rgba(0,0,0,.35); display:grid; place-items:center; }

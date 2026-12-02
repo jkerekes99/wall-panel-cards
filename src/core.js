@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.12.3";
+const WP_VERSION = "0.13.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -48,6 +48,9 @@ const agoLong = (iso) => { const m = Math.round((Date.now() - new Date(iso).getT
 const icon = (name, cls = "") => {
   if (typeof name === "string" && name.startsWith("lu:") && typeof WP_LUCIDE !== "undefined" && WP_LUCIDE[name.slice(3)])
     return `<svg class="lu ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="var(--lu-stroke, 2)" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WP_LUCIDE[name.slice(3)]}</svg>`;
+  // "ma:<name>" draws a Music Assistant player icon (the names MA stores in a player's icon setting); unknown names fall back to "speaker" as MA does.
+  if (typeof name === "string" && name.startsWith("ma:") && typeof WP_MA_ICONS !== "undefined")
+    return `<svg class="lu ma ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="var(--lu-stroke, 2)" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WP_MA_ICONS[name.slice(3)] || WP_MA_ICONS.speaker}</svg>`;
   return `<ha-icon class="${cls}" icon="${name}"></ha-icon>`;
 };
 

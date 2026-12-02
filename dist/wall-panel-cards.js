@@ -105,12 +105,57 @@ const WP_LUCIDE = {
 "users-round": "<path d=\"M18 21a8 8 0 0 0-16 0\" /><circle cx=\"10\" cy=\"8\" r=\"5\" /><path d=\"M22 20c0-3.37-2-6.5-4-8a5 5 0 0 0-.45-8.3\" />",
 "user-round": "<circle cx=\"12\" cy=\"8\" r=\"5\" /><path d=\"M20 21a8 8 0 0 0-16 0\" />",
 "headphones": "<path d=\"M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3\" />",
-"list-end": "<path d=\"M16 5H3\" /><path d=\"M16 12H3\" /><path d=\"M9 19H3\" /><path d=\"m16 16-3 3 3 3\" /><path d=\"M21 5v12a2 2 0 0 1-2 2h-6\" />"
+"list-end": "<path d=\"M16 5H3\" /><path d=\"M16 12H3\" /><path d=\"M9 19H3\" /><path d=\"m16 16-3 3 3 3\" /><path d=\"M21 5v12a2 2 0 0 1-2 2h-6\" />",
+"maximize-2": "<path d=\"M15 3h6v6\" /><path d=\"m21 3-7 7\" /><path d=\"m3 21 7-7\" /><path d=\"M9 21H3v-6\" />",
+"minimize-2": "<path d=\"m14 10 7-7\" /><path d=\"M20 10h-6V4\" /><path d=\"m3 21 7-7\" /><path d=\"M4 14h6v6\" />"
+};
+
+/* Music Assistant player icons: music-assistant/shared-icons 0.4.0 as vendored in music-assistant/frontend (Apache-2.0);
+   the generic ones are Lucide (ISC). Keys are the names MA stores in a player's "icon" setting. */
+const WP_MA_ICONS = {
+"homepod-mini": "<path d=\"m17.5 3.7c2.71 1.79 4.5 4.812 4.5 8.3 0 5.519-4.481 10-10 10s-10-4.481-10-10c0-3.488 1.79-6.51 4.5-8.3\"/><ellipse cx=\"12\" cy=\"4.5\" rx=\"6\" ry=\"2\"/>",
+"sonos": "<path d=\"m20 2h-16v18c0 1.104.896 2 2 2h12c1.104 0 2-.896 2-2z\"/><path d=\"m4 18h16\"/><path d=\"m4 6h16\"/>",
+"mac": "<path d=\"m21 6c0-1.104-.896-2-2-2h-14c-1.104 0-2 .896-2 2v10h18z\"/><path d=\"m21 16h-18s-.551 1.47-.985 2.628c-.117.312-.074.661.116.935s.501.437.835.437h18.025c.343 0 .664-.168.859-.45.196-.282.241-.642.12-.963-.432-1.151-.97-2.587-.97-2.587z\"/>",
+"apple-tv": "<path d=\"m22 5c0-1.104-.896-2-2-2h-16c-1.104 0-2 .896-2 2v10c0 1.104.896 2 2 2h16c1.104 0 2-.896 2-2z\"/><path d=\"m7 21h10\"/>",
+"google-nest": "<path fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M12 3.2a8.8 8.8 0 1 1 0 17.6 8.8 8.8 0 0 1 0-17.6Zm-4.6 7.75a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Zm2.9 0a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Zm3.4 0a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Zm2.9 0a1.05 1.05 0 1 0 0 2.1 1.05 1.05 0 0 0 0-2.1Z\"></path>",
+"voice-pe": "<path fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M6.5 3h11a3.5 3.5 0 0 1 3.5 3.5v11a3.5 3.5 0 0 1-3.5 3.5h-11A3.5 3.5 0 0 1 3 17.5v-11A3.5 3.5 0 0 1 6.5 3Zm5.5 2a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm0 1.8a5.2 5.2 0 1 0 0 10.4 5.2 5.2 0 0 0 0-10.4Zm0 2.6a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Z\"></path>",
+"wiim": "<path fill=\"currentColor\" fill-rule=\"evenodd\" d=\"M8.5 3h7a3.5 3.5 0 0 1 3.5 3.5v11a3.5 3.5 0 0 1-3.5 3.5h-7A3.5 3.5 0 0 1 5 17.5v-11A3.5 3.5 0 0 1 8.5 3Zm3.5 2.6a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z\"></path>",
+"speaker": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\"/><path d=\"M12 6h.01\"/><circle cx=\"12\" cy=\"14\" r=\"4\"/><path d=\"M12 14h.01\"/>",
+"speakers": "<rect x=\"10\" y=\"2\" width=\"10\" height=\"14\" rx=\"2\"/><path d=\"m6 8c-1.104 0-2 .896-2 2v10c0 1.104.896 2 2 2h6c1.104 0 2-.896 2-2\"/><circle cx=\"15\" cy=\"11\" r=\"1\"/><path d=\"m15 6h.01\"/>",
+"soundbar": "<rect x=\"2\" y=\"7\" width=\"20\" height=\"10\" rx=\"2\"/><circle cx=\"7\" cy=\"12\" r=\"1\"/><circle cx=\"17\" cy=\"12\" r=\"1\"/><path d=\"m12 11v2\"/>",
+"receiver": "<path d=\"M5 16v2\" /><path d=\"M19 16v2\" /><rect width=\"20\" height=\"8\" x=\"2\" y=\"8\" rx=\"2\" /><path d=\"M18 12h.01\" />",
+"radio": "<path d=\"M16.247 7.761a6 6 0 0 1 0 8.478\"/><path d=\"M19.075 4.933a10 10 0 0 1 0 14.134\"/><path d=\"M4.925 19.067a10 10 0 0 1 0-14.134\"/><path d=\"M7.753 16.239a6 6 0 0 1 0-8.478\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/>",
+"tv": "<path d=\"m17 2-5 5-5-5\"/><rect width=\"20\" height=\"15\" x=\"2\" y=\"7\" rx=\"2\"/>",
+"monitor": "<rect width=\"20\" height=\"14\" x=\"2\" y=\"3\" rx=\"2\"/><line x1=\"8\" x2=\"16\" y1=\"21\" y2=\"21\"/><line x1=\"12\" x2=\"12\" y1=\"17\" y2=\"21\"/>",
+"laptop": "<rect width=\"18\" height=\"12\" x=\"3\" y=\"4\" rx=\"2\" ry=\"2\"/><line x1=\"2\" x2=\"22\" y1=\"20\" y2=\"20\"/>",
+"smartphone": "<rect width=\"14\" height=\"20\" x=\"5\" y=\"2\" rx=\"2\" ry=\"2\"/><path d=\"M12 18h.01\"/>",
+"tablet": "<rect width=\"16\" height=\"20\" x=\"4\" y=\"2\" rx=\"2\" ry=\"2\"/><line x1=\"12\" x2=\"12.01\" y1=\"18\" y2=\"18\"/>",
+"headphones": "<path d=\"M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3\"/>",
+"bluetooth": "<path d=\"m7 7 10 10-5 5V2l5 5L7 17\"/>",
+"airplay": "<path d=\"M5 17H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-1\"/><path d=\"m12 15 5 6H7Z\"/>",
+"cast": "<path d=\"M2 8V6a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-6\"/><path d=\"M2 12a9 9 0 0 1 8 8\"/><path d=\"M2 16a5 5 0 0 1 4 4\"/><line x1=\"2\" x2=\"2.01\" y1=\"20\" y2=\"20\"/>",
+"car": "<path d=\"M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2\"/><circle cx=\"7\" cy=\"17\" r=\"2\"/><path d=\"M9 17h6\"/><circle cx=\"17\" cy=\"17\" r=\"2\"/>",
+"music": "<path d=\"M9 18V5l12-2v13\"/><circle cx=\"6\" cy=\"18\" r=\"3\"/><circle cx=\"18\" cy=\"16\" r=\"3\"/>",
+"vinyl": "<circle cx=\"12\" cy=\"12\" r=\"10\"/><path d=\"M6 12c0-1.7.7-3.2 1.8-4.2\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/><path d=\"M18 12c0 1.7-.7 3.2-1.8 4.2\"/>",
+"mic": "<path d=\"M12 19v3\"/><path d=\"M19 10v2a7 7 0 0 1-14 0v-2\"/><rect x=\"9\" y=\"2\" width=\"6\" height=\"13\" rx=\"3\"/>",
+"volume": "<path d=\"M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z\"/><path d=\"M16 9a5 5 0 0 1 0 6\"/><path d=\"M19.364 18.364a9 9 0 0 0 0-12.728\"/>",
+"living-room": "<path d=\"M20 9V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v3\"/><path d=\"M2 16a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-5a2 2 0 0 0-4 0v1.5a.5.5 0 0 1-.5.5h-11a.5.5 0 0 1-.5-.5V11a2 2 0 0 0-4 0z\"/><path d=\"M4 18v2\"/><path d=\"M20 18v2\"/><path d=\"M12 4v9\"/>",
+"bedroom": "<path d=\"M2 20v-8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8\"/><path d=\"M4 10V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v4\"/><path d=\"M12 4v6\"/><path d=\"M2 18h20\"/>",
+"bathroom": "<path d=\"M10 4 8 6\"/><path d=\"M17 19v2\"/><path d=\"M2 12h20\"/><path d=\"M7 19v2\"/><path d=\"M9 5 7.621 3.621A2.121 2.121 0 0 0 4 5v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5\"/>",
+"toilet": "<path d=\"M7 12h13a1 1 0 0 1 1 1 5 5 0 0 1-5 5h-.598a.5.5 0 0 0-.424.765l1.544 2.47a.5.5 0 0 1-.424.765H5.402a.5.5 0 0 1-.424-.765L7 18\"/><path d=\"M8 18a5 5 0 0 1-5-5V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v8\"/>",
+"kitchen": "<path d=\"M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2\"/><path d=\"M7 2v20\"/><path d=\"M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7\"/>",
+"office": "<path d=\"M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16\"/><rect width=\"20\" height=\"14\" x=\"2\" y=\"6\" rx=\"2\"/>",
+"hallway": "<path d=\"M11 20H2\"/><path d=\"M11 4.562v16.157a1 1 0 0 0 1.242.97L19 20V5.562a2 2 0 0 0-1.515-1.94l-4-1A2 2 0 0 0 11 4.561z\"/><path d=\"M11 4H8a2 2 0 0 0-2 2v14\"/><path d=\"M14 12h.01\"/><path d=\"M22 20h-3\"/>",
+"garden": "<path d=\"M12 5a3 3 0 1 1 3 3m-3-3a3 3 0 1 0-3 3m3-3v1M9 8a3 3 0 1 0 3 3M9 8h1m5 0a3 3 0 1 1-3 3m3-3h-1m-2 3v-1\"/><circle cx=\"12\" cy=\"8\" r=\"2\"/><path d=\"M12 10v12\"/><path d=\"M12 22c4.2 0 7-1.667 7-5-4.2 0-7 1.667-7 5Z\"/><path d=\"M12 22c-4.2 0-7-1.667-7-5 4.2 0 7 1.667 7 5Z\"/>",
+"outdoor": "<path d=\"m17 14 3 3.3a1 1 0 0 1-.7 1.7H4.7a1 1 0 0 1-.7-1.7L7 14h-.3a1 1 0 0 1-.7-1.7L9 9h-.2A1 1 0 0 1 8 7.3L12 3l4 4.3a1 1 0 0 1-.8 1.7H15l3 3.3a1 1 0 0 1-.7 1.7H17Z\"/><path d=\"M12 22v-3\"/>",
+"sun": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2\"/><path d=\"M12 20v2\"/><path d=\"m4.93 4.93 1.41 1.41\"/><path d=\"m17.66 17.66 1.41 1.41\"/><path d=\"M2 12h2\"/><path d=\"M20 12h2\"/><path d=\"m6.34 17.66-1.41 1.41\"/><path d=\"m19.07 4.93-1.41 1.41\"/>",
+"home": "<path d=\"M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8\"/><path d=\"M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>",
+"building": "<path d=\"M12 10h.01\"/><path d=\"M12 14h.01\"/><path d=\"M12 6h.01\"/><path d=\"M16 10h.01\"/><path d=\"M16 14h.01\"/><path d=\"M16 6h.01\"/><path d=\"M8 10h.01\"/><path d=\"M8 14h.01\"/><path d=\"M8 6h.01\"/><path d=\"M9 22v-3a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3\"/><rect x=\"4\" y=\"2\" width=\"16\" height=\"20\" rx=\"2\"/>"
 };
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.12.3";
+const WP_VERSION = "0.13.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -158,6 +203,9 @@ const agoLong = (iso) => { const m = Math.round((Date.now() - new Date(iso).getT
 const icon = (name, cls = "") => {
   if (typeof name === "string" && name.startsWith("lu:") && typeof WP_LUCIDE !== "undefined" && WP_LUCIDE[name.slice(3)])
     return `<svg class="lu ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="var(--lu-stroke, 2)" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WP_LUCIDE[name.slice(3)]}</svg>`;
+  // "ma:<name>" draws a Music Assistant player icon (the names MA stores in a player's icon setting); unknown names fall back to "speaker" as MA does.
+  if (typeof name === "string" && name.startsWith("ma:") && typeof WP_MA_ICONS !== "undefined")
+    return `<svg class="lu ma ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="var(--lu-stroke, 2)" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${WP_MA_ICONS[name.slice(3)] || WP_MA_ICONS.speaker}</svg>`;
   return `<ha-icon class="${cls}" icon="${name}"></ha-icon>`;
 };
 
@@ -2073,7 +2121,10 @@ const wpmuArt = (s) => s?.attributes.entity_picture_local || s?.attributes.entit
 const wpmuArtists = (it) => (it?.artists || []).map((x) => x.name).filter(Boolean).join(", ");
 // "Artist - Title" (browse_media track titles) → [artist, title]
 const wpmuSplit = (t) => { const i = (t || "").indexOf(" - "); return i > 0 ? [t.slice(0, i), t.slice(i + 3)] : ["", t || ""]; };
-function wpmuSelect(entity) { try { localStorage.setItem(WPMU_SEL_KEY, entity); } catch (_) {} window.dispatchEvent(new CustomEvent("wp-media-select", { detail: { entity } })); }
+// Hand a speaker to the Media tab (the Overview mini player's Open). The Media tab otherwise starts on its default_player,
+// so the stored choice only counts for a few seconds.
+function wpmuSelect(entity) { try { localStorage.setItem(WPMU_SEL_KEY, JSON.stringify({ e: entity, t: Date.now() })); } catch (_) {} window.dispatchEvent(new CustomEvent("wp-media-select", { detail: { entity } })); }
+function wpmuHandoff() { try { const v = JSON.parse(localStorage.getItem(WPMU_SEL_KEY) || "null"); return v && Date.now() - v.t < 15000 ? v.e : null; } catch (_) { return null; } }
 
 /* ---------- lyrics (LRCLIB, the same source Music Assistant uses) ---------- */
 const wpmuLyricsCache = new Map();
@@ -2134,7 +2185,7 @@ class WpMedia extends WpBase {
     if (!this._selL) { this._selL = (e) => { if (this._players().some((p) => p.entity === e.detail.entity)) { this._sel = e.detail.entity; this._npSig = null; this._updateNp(); } }; window.addEventListener("wp-media-select", this._selL); }
     if (!this._tick) this._tick = setInterval(() => this._onTick(), 500);
     // pick up a speaker chosen on another tab (mini player "Open") while this card was off screen
-    try { const v = localStorage.getItem(WPMU_SEL_KEY); if (v && this._players().some((p) => p.entity === v) && v !== this._sel) { this._sel = v; this._npSig = null; this._updateNp?.(); } } catch (_) {}
+    const v = wpmuHandoff(); if (v && this._players().some((p) => p.entity === v) && v !== this._sel) { this._sel = v; this._npSig = null; this._updateNp?.(); }
   }
   disconnectedCallback() { clearInterval(this._tick); this._tick = null; window.removeEventListener("wp-media-select", this._selL); this._selL = null; }
   set hass(hass) {
@@ -2149,6 +2200,8 @@ class WpMedia extends WpBase {
   }
   get hass() { return this._hass; }
   _players() { return this._config.players.map((p) => (typeof p === "string" ? { entity: p } : p)); }
+  // The speaker's icon: its dashboard icon, else the icon set for it in Music Assistant (ma_icon), else MA's default speaker.
+  _picon(p) { return p.icon || `ma:${p.ma_icon || "speaker"}`; }
   _pname(p) { return p.name || this._hass?.states[p.entity]?.attributes.friendly_name || p.entity; }
   _profiles() { return this._config.profiles?.length ? this._config.profiles : [{ name: "Default", username: "" }]; }
   _profile() {
@@ -2163,9 +2216,8 @@ class WpMedia extends WpBase {
   _selEntity() {
     const ps = this._players();
     if (!this._sel) {
-      let saved = null; try { saved = localStorage.getItem(WPMU_SEL_KEY); } catch (_) {}
-      const h = this._hass;
-      this._sel = (ps.find((p) => p.entity === saved) || ps.find((p) => h.states[p.entity]?.state === "playing" && wpmuIsMa(h.states[p.entity])) || ps[0]).entity;
+      const hand = wpmuHandoff(), def = this._config.default_player;
+      this._sel = (ps.find((p) => p.entity === hand) || ps.find((p) => p.entity === def) || ps[0]).entity;
     }
     return this._sel;
   }
@@ -2195,11 +2247,12 @@ class WpMedia extends WpBase {
     this._built = true;
     const r = this.shadowRoot;
     r.innerHTML = `<style>${WP_PALETTE}${WPMU_CSS}</style>
-      <div class="wrap">
+      <div class="wrap" id="wrap">
         <section class="card np" id="np">
           <div class="npbg" id="npbg"></div>
           <header class="nph"><div class="ttl">${icon("lu:audio-lines")}<h2>Now Playing</h2></div>
-            <button class="spk" data-act="speakers">${icon("lu:speaker")}<span id="spkname"></span>${icon("mdi:chevron-down", "dd")}</button></header>
+            <div class="nphr"><button class="spk" data-act="speakers"><span id="spkico"></span><span id="spkname"></span>${icon("mdi:chevron-down", "dd")}</button>
+            <button class="fs" data-act="full" id="fsbtn" aria-label="Full screen"></button></div></header>
           <div class="stage" id="stage"></div>
           <div class="meta" id="meta"></div>
           <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
@@ -2229,6 +2282,14 @@ class WpMedia extends WpBase {
     this._npSig = null;
     this._renderBody();
   }
+  // Full-screen player: Now Playing takes the whole card area (the nav bar stays); "Library" brings the song picker back.
+  _setFull(on) {
+    this._full = !!on;
+    this.shadowRoot.getElementById("wrap")?.classList.toggle("full", this._full);
+    this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
+    this.shadowRoot.getElementById("fsbtn")?.setAttribute("aria-label", this._full ? "Back to library" : "Full screen");
+    if (this._showLyrics) this._ly && this._renderLyrics();
+  }
   _set(id, html) { const el = this.shadowRoot.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } return el; }
 
   /* ---------- now playing ---------- */
@@ -2237,7 +2298,9 @@ class WpMedia extends WpBase {
     const s = this._st(), a = s?.attributes || {};
     const active = wpmuActive(s);
     const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this.hasAttribute("dark")].join("|");
-    this._set("spkname", $esc(this._pname(this._players().find((p) => p.entity === this._sel) || { entity: this._sel })));
+    const curP = this._players().find((p) => p.entity === this._sel) || { entity: this._sel };
+    this._set("spkname", $esc(this._pname(curP))); this._set("spkico", icon(this._picon(curP)));
+    this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
     if (!this._volDrag || Date.now() - this._volDrag > 2500) {
       const v = this.shadowRoot.getElementById("vol"), lv = Math.round((a.volume_level ?? 0) * 100);
       if (v && +v.value !== lv) v.value = lv; this._set("volv", `${lv}%`);
@@ -2444,7 +2507,7 @@ class WpMedia extends WpBase {
           const s = h.states[p.entity], on = p.entity === sel, act = wpmuActive(s);
           const st = !s || s.state === "unavailable" ? "Unavailable" : act ? `${s.state === "playing" ? "Playing" : "Paused"} · ${s.attributes.media_title}` : s.state === "off" ? "Off" : "Idle";
           return `<div class="sp ${on ? "on" : ""} ${act ? "act" : ""}" data-pick="${$esc(p.entity)}">
-            <span class="spi">${icon(p.icon || (s?.attributes.mass_player_type === "group" ? "mdi:speaker-multiple" : "lu:speaker"))}</span>
+            <span class="spi">${icon(this._picon(p))}</span>
             <span class="spt"><b>${$esc(this._pname(p))}</b><small>${$esc(st)}</small></span>
             ${!on && selPlaying && s && s.state !== "unavailable" ? `<button class="btn sm" data-move="${$esc(p.entity)}">${icon("lu:arrow-right-left")}Move music here</button>` : ""}
             ${on ? icon("lu:check", "tick") : ""}</div>`;
@@ -2480,8 +2543,8 @@ class WpMedia extends WpBase {
     }
     if ((el = g("[data-move]"))) { e.stopPropagation(); const to = el.dataset.move, from = this._selEntity(); this._sheet = null; this._renderSheet();
       this._hass.callService("music_assistant", "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to }).then(() => this._toast("Moving music…")).catch((err) => this._toast(`Couldn't move: ${err.message || err}`, true));
-      this._sel = to; wpmuSelect(to); this._npSig = null; this._updateNp(); return; }
-    if ((el = g("[data-pick]"))) { this._sel = el.dataset.pick; wpmuSelect(this._sel); this._sheet = null; this._renderSheet(); this._npSig = null; this._updateNp(); return; }
+      this._sel = to; this._npSig = null; this._updateNp(); return; }
+    if ((el = g("[data-pick]"))) { this._sel = el.dataset.pick; this._sheet = null; this._renderSheet(); this._npSig = null; this._updateNp(); return; }
     if ((el = g("[data-do]"))) {
       const it = this._sheet?.more, ctx = this._sheet?.ctx; this._sheet = null; this._renderSheet(); if (!it) return;
       const d = el.dataset.do;
@@ -2512,6 +2575,7 @@ class WpMedia extends WpBase {
         case "repeat": { const r = s?.attributes.repeat || "off"; this._mp("repeat_set", { repeat: r === "off" ? "all" : r === "all" ? "one" : "off" }); break; }
         case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
         case "lyseek": { const t = +el.dataset.t; if (isFinite(t)) this._mp("media_seek", { seek_position: Math.max(0, Math.floor(t)) }); break; }
+        case "full": this._setFull(!this._full); break;
         case "lyrics": this._showLyrics = !this._showLyrics; this._ly = null; this._npSig = null; this._updateNp(); break;
         case "clear": { const q = this.shadowRoot.getElementById("q"); q.value = ""; this._doSearch(""); break; }
         case "back": this._stack.pop(); this._renderBody(); if (!this._stack.length && this._scrollMem != null) { this.shadowRoot.getElementById("body").scrollTop = this._scrollMem; } break;
@@ -2535,6 +2599,25 @@ const WPMU_CSS = `
   .np > *:not(.npbg) { position: relative; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
   .spk { display:flex; align-items:center; gap: 8px; min-width: 0; max-width: 62%; padding: 9px 14px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 16px; }
+  .nphr { display:flex; align-items:center; gap: 8px; min-width: 0; justify-content: flex-end; flex: 1; }
+  .nphr .spk { max-width: none; min-width: 0; }
+  #spkico { display:contents; }
+  .fs { flex: none; display:flex; align-items:center; gap: 7px; height: 44px; min-width: 44px; justify-content:center; padding: 0 12px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 15px; }
+  .fs svg.lu { --mdc-icon-size: 20px; } .fs:active { transform: scale(.95); }
+  /* full-screen player */
+  .wrap.full { grid-template-columns: minmax(0, 1fr); } .wrap.full .lib { display: none; }
+  .wrap.full .np { display:grid; padding: 22px 34px 26px; column-gap: 48px; row-gap: 14px;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); grid-template-rows: auto 1fr auto auto auto auto auto 1fr;
+    grid-template-areas: "head head" "stage ." "stage meta" "stage prog" "stage ctl" "stage foot" "stage next" "stage ."; }
+  .wrap.full .nph { grid-area: head; } .wrap.full .stage { grid-area: stage; justify-content: flex-end; } .wrap.full .meta { grid-area: meta; text-align: left; gap: 6px; }
+  .wrap.full .prog { grid-area: prog; } .wrap.full .ctl { grid-area: ctl; gap: 20px; } .wrap.full .foot { grid-area: foot; } .wrap.full .next { grid-area: next; }
+  .wrap.full .tt { font-size: 40px; white-space: normal; display:-webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.1; }
+  .wrap.full .ta { font-size: 21px; white-space: normal; }
+  .wrap.full .cb { width: 68px; height: 68px; } .wrap.full .cb svg.lu { --mdc-icon-size: 30px; }
+  .wrap.full .cb.main { width: 96px; height: 96px; } .wrap.full .cb.main svg.lu { --mdc-icon-size: 42px; }
+  .wrap.full .times { font-size: 15px; } .wrap.full .art { border-radius: 24px; }
+  .wrap.full .ll { font-size: 32px; } .wrap.full .plain .ll { font-size: 24px; }
+  .wrap.full .npbg { opacity: .45; } :host(:not([dark])) .wrap.full .npbg { opacity: .28; }
   .spk span { overflow:hidden; text-overflow: ellipsis; white-space: nowrap; } .spk svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); } .spk .dd { --mdc-icon-size: 20px; color: var(--wp-muted); }
   .stage { flex: 1 1 auto; min-height: 0; display:flex; align-items:center; justify-content:center; }
   .art { height: 100%; max-height: 100%; aspect-ratio: 1; max-width: 100%; border-radius: 18px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); box-shadow: 0 18px 40px rgba(0,0,0,.35); display:grid; place-items:center; }
