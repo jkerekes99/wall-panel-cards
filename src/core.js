@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.12.1";
+const WP_VERSION = "0.12.2";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -137,6 +137,13 @@ class WpPage extends HTMLElement {
     if (this._wxOpen) this._renderWx();
     (this._children || []).forEach((c) => { c.hass = hass; });
   }
+  // Shrink the tab bar in steps when the tabs don't fit (e.g. Overview, where the chips take room):
+  // t1 = tighter padding, t2 = inactive tabs show icons only.
+  _fitTabs() {
+    const t = this.shadowRoot?.querySelector(".tabs"); if (!t) return;
+    t.classList.remove("t1", "t2");
+    for (const k of ["t1", "t2"]) { if (t.scrollWidth <= t.clientWidth + 1) break; t.classList.add(k); }
+  }
   async _build() {
     const c = this._config;
     const root = this.shadowRoot;
@@ -176,6 +183,9 @@ class WpPage extends HTMLElement {
       else if (e.target.closest("[data-forecast]")) { this._wxView = null; this._radarCard = null; this._renderWx(); }
     });
     this._markActive();
+    const tabs = root.querySelector(".tabs");
+    this._fitRO?.disconnect();
+    if (window.ResizeObserver) { this._fitRO = new ResizeObserver(() => this._fitTabs()); this._fitRO.observe(tabs); }
     this._updateClock();
     // child cards
     const helpers = await window.loadCardHelpers();
@@ -362,6 +372,7 @@ class WpPage extends HTMLElement {
   _markActive() {
     const seg = location.pathname.split("/").filter(Boolean).pop();
     this.shadowRoot?.querySelectorAll(".tab").forEach((b) => b.classList.toggle("on", b.dataset.path === (this._config.active || seg)));
+    this._fitTabs();
   }
   _updateClock() {
     const r = this.shadowRoot; if (!r) return;
@@ -390,6 +401,8 @@ const WP_PAGE_CSS = `
   .tab { all: unset; cursor: pointer; display:flex; align-items:center; gap: 10px; padding: 12px 17px; border-radius: 16px; color: var(--wp-text); font-size: 17.5px; font-weight: 700; letter-spacing: -.005em; white-space: nowrap; transition: background .25s, box-shadow .25s; }
   .tab ha-icon, .tab svg.lu { --mdc-icon-size: 23px; --lu-stroke: 2.1; }
   .tab:active { transform: scale(.97); }
+  .tabs.t1 { gap: 2px; } .tabs.t1 .tab { padding: 12px 11px; gap: 8px; }
+  .tabs.t2 .tab:not(.on) span { display: none; }
   .tab.on { color: #fff; background: linear-gradient(180deg, #3d8bff 0%, #1f5fe6 100%);
     box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 0 0 1px rgba(96,165,250,.55), 0 6px 18px rgba(37,99,235,.45), 0 0 28px rgba(59,130,246,.35); }
   .right { display:flex; align-items:center; gap: 10px; padding-left: 10px; border-left: 1px solid var(--wp-border); }
