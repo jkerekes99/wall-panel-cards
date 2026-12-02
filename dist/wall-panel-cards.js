@@ -155,7 +155,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.15.0";
+const WP_VERSION = "0.15.1";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2332,7 +2332,6 @@ class WpMedia extends WpBase {
           <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
           <div class="ctl" id="ctl"></div>
           <div class="foot"><div class="vol">${icon("lu:volume-1")}<input type="range" min="0" max="100" step="1" id="vol"><b id="volv"></b></div>
-            <button class="pill" data-act="queue">${icon("lu:list-music")}Queue</button>
             <button class="pill" data-act="lyrics" id="lybtn">${icon("lu:mic-vocal")}Lyrics</button></div>
           <div class="next" id="next" data-act="queue" role="button" aria-label="Open the queue"></div>
         </section>
@@ -2438,7 +2437,8 @@ class WpMedia extends WpBase {
   }
   _nextHtml(q) {
     const n = q?.next_item;
-    return n ? `<span class="lbl">Up next</span>${n.media_item?.image ? `<img src="${$esc(n.media_item.image)}" alt="">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}` : "";
+    if (!n && q?.items) return `<span class="lbl">Up next</span><span class="nx"><b>End of the queue</b><small>Tap to manage the queue</small></span><span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>${icon("mdi:chevron-right", "nxc")}`;
+    return n ? `<span class="lbl">Up next</span>${n.media_item?.image ? `<img src="${$esc(n.media_item.image)}" alt="">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}${icon("mdi:chevron-right", "nxc")}` : "";
   }
   // Up next. Right after a track change the queue can still point at the previous position, so its "next" is the song
   // now playing; check the queue's current item against the speaker and ask again until they agree.
@@ -2510,7 +2510,7 @@ class WpMedia extends WpBase {
     const m = this._qm; if (!m?.qid) return;
     try { await this._api(command, { queue_id: m.qid, ...args }); if (ok) this._toast(ok); }
     catch (e) { this._toast(`Couldn't change the queue: ${e.message || e}`, true); }
-    setTimeout(() => this._qmLoad(), 350);
+    setTimeout(() => { this._qmLoad(); this._loadNext(); }, 350);
   }
   _qmAuto() { const m = this._qm; if (!m?.q) return; const v = !m.q.autoplay_enabled; m.q.autoplay_enabled = v; this._renderSheet(); this._qmCmd("player_queues/autoplay", { autoplay_enabled: v }, v ? "Autoplay on" : "Autoplay off"); }
   _qmRow(what, qid) {
@@ -2729,7 +2729,7 @@ class WpMedia extends WpBase {
   /* ---------- sheets ---------- */
   _renderSheet() {
     const host = this.shadowRoot.getElementById("sheet"); if (!host) return;
-    if (!this._sheet) { host.innerHTML = ""; host._h = null; return; }
+    if (!this._sheet) { host.innerHTML = ""; host._h = null; host._kind = null; return; }
     let inner = "";
     if (this._sheet === "speakers") {
       const h = this._hass, sel = this._selEntity(), selS = h.states[sel], selPlaying = wpmuActive(selS);
@@ -2754,9 +2754,23 @@ class WpMedia extends WpBase {
         </div>`;
     }
     else if (this._sheet === "queue") inner = this._qmHtml();
-    const html = `<div class="scrim" data-act="close"></div><div class="sheet ${this._sheet === "speakers" ? "wide" : this._sheet === "queue" ? "qsheet" : ""}">${inner}</div>`;
     if (this._sheet === "queue" && this._qmDrag) return;              // never rebuild under a finger
-    if (host._h !== html) { host._h = html; host.innerHTML = html; }
+    const kind = typeof this._sheet === "string" ? this._sheet : "more", cls = kind === "speakers" ? "wide" : kind === "queue" ? "qsheet" : "";
+    // Open the sheet (with its animation) once; later updates only change its content, so it doesn't flash.
+    if (host._kind !== kind) { host._kind = kind; host._h = null; host.innerHTML = `<div class="scrim" data-act="close"></div><div class="sheet ${cls}"></div>`; }
+    if (host._h === inner) return;
+    host._h = inner;
+    const sh = host.querySelector(".sheet");
+    if (kind !== "queue") { sh.innerHTML = inner; return; }
+    // queue: patch in place, keeping each unchanged row (and its loaded artwork) and the scroll position
+    const tpl = document.createElement("template"); tpl.innerHTML = inner;
+    const oldList = sh.querySelector("#ql"), newList = tpl.content.querySelector("#ql");
+    if (!oldList || !newList) { [...tpl.content.children].forEach((n) => { n._src = n.outerHTML; if (n.id === "ql") [...n.children].forEach((r) => { r._src = r.outerHTML; }); }); sh.replaceChildren(tpl.content); return; }
+    const top = oldList.scrollTop, byId = new Map([...oldList.children].map((r) => [r.dataset.qid, r]));
+    // compare against the markup each node was built from (custom elements such as ha-icon change their own attributes)
+    const rows = [...newList.children].map((n) => { const src = n.outerHTML, o = byId.get(n.dataset.qid); if (o && o._src === src) return o; n._src = src; return n; });
+    [...tpl.content.children].forEach((n, i) => { if (n.id === "ql") return; const o = sh.children[i], src = n.outerHTML; if (o && o._src !== src) { const c = n.cloneNode(true); c._src = src; o.replaceWith(c); } });
+    oldList.replaceChildren(...rows); oldList.scrollTop = top;
   }
   _toast(msg, bad) {
     const t = this.shadowRoot?.getElementById("toast"); if (!t) return;
@@ -2971,7 +2985,7 @@ const WPMU_CSS = `
   .qb.ph { visibility: hidden; }
   .qmsg { flex: 1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap: 8px; padding: 40px; color: var(--wp-muted); text-align:center; font-weight: 600; }
   .qmsg svg.lu, .qmsg ha-icon { --mdc-icon-size: 44px; color: var(--wp-faint); } .qmsg b { color: var(--wp-text); font-size: 18px; } .qmsg code { font-size: 13px; }
-  .next { cursor: pointer; } .next:active { transform: scale(.99); } :host(:not([dark])) .sheet { background: #fff; }
+  .next { cursor: pointer; } .next:active { transform: scale(.99); } .next .nxc { --mdc-icon-size: 22px; color: var(--wp-faint); flex: none; margin-left: -4px; } :host(:not([dark])) .sheet { background: #fff; }
   @keyframes wpmuf { from { opacity: 0; } } @keyframes wpmup { from { opacity: 0; transform: translate(-50%,-50%) scale(.96); } }
   .sh { display:flex; justify-content:space-between; align-items:center; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--wp-border); } .sh .ttl { min-width: 0; } .sh h2 { font-size: 21px; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .sh p { margin: 2px 0 0; color: var(--wp-muted); font-weight: 600; }
   .x { width: 54px; height: 54px; border-radius: 50%; border:1px solid var(--wp-border); background: var(--wp-card-2); display:grid; place-items:center; flex: none; } .x svg.lu { --mdc-icon-size: 24px; }
