@@ -289,7 +289,8 @@ class WpMedia extends WpBase {
   _nextHtml(q) {
     const n = q?.next_item;
     if (!n && q?.items) return `<span class="lbl">Up next</span><span class="nx"><b>End of the queue</b><small>Tap to manage the queue</small></span><span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>${icon("mdi:chevron-right", "nxc")}`;
-    return n ? `<span class="lbl">Up next</span>${n.media_item?.image ? `<img src="${$esc(n.media_item.image)}" alt="">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}${icon("mdi:chevron-right", "nxc")}` : "";
+    const img = this._maImg(n);
+    return n ? `<span class="lbl">Up next</span>${img ? `<img src="${$esc(img)}" alt="" onerror="this.remove()">` : ""}<span class="nx"><b>${$esc(n.media_item?.name || wpmuSplit(n.name)[1])}</b><small>${$esc(wpmuArtists(n.media_item) || wpmuSplit(n.name)[0])}</small></span>${q.items ? `<span class="cnt">${q.current_index != null ? `${q.current_index + 1} of ` : ""}${q.items}</span>` : ""}${icon("mdi:chevron-right", "nxc")}` : "";
   }
   // Up next. Right after a track change the queue can still point at the previous position, so its "next" is the song
   // now playing; check the queue's current item against the speaker and ask again until they agree.
@@ -302,6 +303,15 @@ class WpMedia extends WpBase {
       const a = this._st()?.attributes || {}, cur = q?.current_item?.media_item, nxt = q?.next_item?.media_item;
       const same = (m) => !!m && ((a.media_content_id && wpmuItemId(m.uri) === wpmuItemId(a.media_content_id)) || (!a.media_content_id && m.name === a.media_title));
       const stale = (cur && !same(cur)) || same(nxt);
+      // Music Assistant doesn't recompute the queue's next_item when the queue is reordered, so when its API is
+      // reachable read the item that really follows the current one.
+      if (!stale && q?.queue_id && this._apiReady() && q.current_index != null) {
+        try {
+          const [it] = (await this._api("player_queues/items", { queue_id: q.queue_id, limit: 1, offset: q.current_index + 1 })) || [];
+          if (ent !== this._sel) return;
+          if (it || q.repeat_mode !== "all") q.next_item = it || null;   // with repeat all, the end of the queue wraps: keep MA's answer there
+        } catch (_) { /* fall back to Home Assistant's next_item */ }
+      }
       if (stale && tries < 6) { this._nextT = setTimeout(() => this._loadNext(tries + 1), 1500); if (same(nxt)) this._set("next", ""); return; }
       this._set("next", stale ? "" : this._nextHtml(q));
     } catch (_) { this._set("next", ""); }
