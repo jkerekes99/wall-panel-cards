@@ -173,17 +173,19 @@ class WpMedia extends WpBase {
     r.innerHTML = `<style>${WP_PALETTE}${WPMU_CSS}</style>
       <div class="wrap" id="wrap">
         <section class="card np" id="np">
-          <div class="npbg" id="npbg"></div><div class="npscrim"></div>
+
           <header class="nph"><div class="ttl">${icon("lu:audio-lines")}<h2>Now Playing</h2></div>
             <div class="nphr"><button class="spk" data-act="speakers"><span id="spkico"></span><span id="spkname"></span>${icon("mdi:chevron-down", "dd")}</button>
             <button class="fs" data-act="full" id="fsbtn" aria-label="Full screen"></button></div></header>
           <div class="stage" id="stage"></div>
           <div class="meta" id="meta"></div>
+          <div class="lyrbox" id="lyrbox"></div>
           <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
           <div class="ctl" id="ctl"></div>
           <div class="foot"><div class="vol">${icon("lu:volume-1")}<input type="range" min="0" max="100" step="1" id="vol"><b id="volv"></b></div>
+            <button class="pill" data-act="queue">${icon("lu:list-music")}Queue</button>
             <button class="pill" data-act="lyrics" id="lybtn">${icon("lu:mic-vocal")}Lyrics</button></div>
-          <div class="next" id="next"></div>
+          <div class="next" id="next" data-act="queue" role="button" aria-label="Open the queue"></div>
         </section>
         <section class="card lib" id="lib">
           <header class="libh">
@@ -196,6 +198,7 @@ class WpMedia extends WpBase {
       </div>
       <div id="sheet"></div><div class="toast" id="toast"></div>`;
     r.addEventListener("click", (e) => this._click(e));
+    r.addEventListener("pointerdown", (e) => { if (this._sheet === "queue") this._qmDragStart(e); });
     const vol = r.getElementById("vol");
     vol.addEventListener("input", () => { this._volDrag = Date.now(); r.getElementById("volv").textContent = `${vol.value}%`; clearTimeout(this._volT); this._volT = setTimeout(() => this._mp("volume_set", { volume_level: vol.value / 100 }), 250); });
     vol.addEventListener("change", () => { this._volDrag = Date.now(); });
@@ -212,7 +215,7 @@ class WpMedia extends WpBase {
     this.shadowRoot.getElementById("wrap")?.classList.toggle("full", this._full);
     this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
     this.shadowRoot.getElementById("fsbtn")?.setAttribute("aria-label", this._full ? "Back to library" : "Full screen");
-    if (this._showLyrics) this._ly && this._renderLyrics();
+    this._npSig = null; this._updateNp();
   }
   _set(id, html) { const el = this.shadowRoot.getElementById(id); if (el && el._h !== html) { el._h = html; el.innerHTML = html; } return el; }
 
@@ -227,7 +230,7 @@ class WpMedia extends WpBase {
     if (!active && s && wpmuIsMa(s) && this._rqKey !== rk) { this._rqKey = rk; this._rq = null; this._loadQueue(); }
     if (active) this._rqKey = null;
     const rq = !active && this._rq?.ent === this._sel ? this._rq : null;
-    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this.hasAttribute("dark"), !!this._busy, rq?.item?.queue_item_id].join("|");
+    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this._full, this.hasAttribute("dark"), !!this._busy, rq?.item?.queue_item_id].join("|");
     const curP = this._players().find((p) => p.entity === this._sel) || { entity: this._sel };
     this._set("spkname", $esc(this._pname(curP))); this._set("spkico", icon(this._picon(curP)));
     this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
@@ -239,7 +242,6 @@ class WpMedia extends WpBase {
     const trackChanged = `${a.media_title}|${a.media_artist}` !== this._trackKey;
     this._npSig = sig;
     const mi = rq?.item?.media_item, art = active ? wpmuArt(s) : mi?.image || "";
-    this.shadowRoot.getElementById("npbg").style.backgroundImage = art ? `url("${art.replace(/"/g, "%22")}")` : "none";
     if (!active && mi) {
       this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
       this._set("meta", `<b class="tt">${$esc(mi.name || wpmuSplit(rq.item.name)[1])}</b><span class="ta">${$esc(wpmuArtists(mi) || wpmuSplit(rq.item.name)[0])}${mi.album?.name ? ` · ${$esc(mi.album.name)}` : ""}</span><span class="paused">Paused · tap play to resume</span>`);
@@ -247,12 +249,17 @@ class WpMedia extends WpBase {
       this._set("stage", `<div class="art empty">${icon("lu:music")}</div>`);
       this._set("meta", `<b class="tt">Nothing playing</b><span class="ta">${s ? `${$esc(this._pname({ entity: this._sel }))} is ${s.state === "off" ? "off" : "idle"}` : "Speaker unavailable"}. Pick something from the library.</span>`);
     } else {
+      // lyrics take the artwork's place, except full screen, where they sit beside it (#lyrbox)
+      const side = this._showLyrics && this._full;
       if (this._showLyrics) { if (trackChanged || !this._ly || this._ly.key !== this._lyKey(s)) this._loadLyrics(s); else this._renderLyrics(); }
-      else this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
+      if (!this._showLyrics || side) this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
       this._set("meta", `<b class="tt">${$esc(a.media_title)}</b><span class="ta">${$esc(a.media_artist || "")}${a.media_album_name ? ` · ${$esc(a.media_album_name)}` : ""}</span>`);
     }
-    if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; if (active) this._loadNext(); }
+    if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; if (active) this._loadNext(); if (this._sheet === "queue") this._qmLoad(); }
     if (!active) this._set("next", rq ? this._nextHtml(rq.q) : "");
+    const lyOn = !!this._showLyrics && active;
+    this.shadowRoot.getElementById("wrap").classList.toggle("lyon", lyOn);
+    if (!(lyOn && this._full)) this._set("lyrbox", "");
     const playing = s?.state === "playing", busy = !!this._busy;
     const rep = a.repeat || "off";
     this._set("ctl", `
@@ -305,25 +312,146 @@ class WpMedia extends WpBase {
     catch (_) { this._rq = null; }
     this._npSig = null; this._updateNp();
   }
+  /* ---------- queue manager ----------
+   * Home Assistant's Music Assistant integration has no queue editing, so these calls go to Music Assistant's own API
+   * through a rest_command (api_service, default rest_command.music_assistant_api) that keeps the MA token in
+   * secrets.yaml and only passes the player_queues commands used here. */
+  _apiSvc() { return (this._config.api_service || "rest_command.music_assistant_api").split("."); }
+  _apiReady() { const [d, sv] = this._apiSvc(); return !!this._hass?.services?.[d]?.[sv]; }
+  async _api(command, args) {
+    const [d, sv] = this._apiSvc();
+    const r = await this._hass.callService(d, sv, { command, args }, undefined, false, true);
+    const res = r?.response || {}; let c = res.content;
+    if (res.status && res.status >= 300) throw new Error(typeof c === "string" ? c : `Music Assistant answered ${res.status}`);
+    if (typeof c === "string") { try { c = JSON.parse(c); } catch (_) { /* plain text */ } }
+    return c;
+  }
+  _maImg(it) {
+    const im = it?.image || it?.media_item?.image || it?.media_item?.metadata?.images?.[0];
+    if (!im) return "";
+    if (typeof im === "string") return im;
+    const p = im.path || ""; if (!p) return "";
+    if (im.remotely_accessible || /^https?:/.test(p)) return p;
+    const base = this._config.ma_url || (() => { try { return new URL(this._st()?.attributes.entity_picture).origin; } catch (_) { return ""; } })();
+    return base ? `${base}/imageproxy?path=${encodeURIComponent(p)}&provider=${encodeURIComponent(im.provider || "")}&size=96` : "";
+  }
+  async _qmOpen() {
+    const ent = this._selEntity();
+    this._qm = { ent, hist: false, loading: true, items: [] };
+    this._sheet = "queue"; this._renderSheet();
+    if (!this._apiReady()) { this._qm.loading = false; this._qm.setup = true; this._renderSheet(); return; }
+    this._qmLoad();
+  }
+  async _qmLoad() {
+    const m = this._qm; if (!m || this._sheet !== "queue" || !this._apiReady()) return;
+    const seq = (m.seq = (m.seq || 0) + 1);
+    try {
+      let qid = this._hass.states[m.ent]?.attributes.active_queue;
+      if (!qid) qid = (await this._getQueue(m.ent))?.queue_id;
+      if (!qid) throw new Error("This speaker has no queue yet");
+      const q = await this._api("player_queues/get", { queue_id: qid });
+      const cur = q?.current_index ?? 0, off = m.hist ? 0 : Math.max(0, cur);
+      const items = (await this._api("player_queues/items", { queue_id: qid, limit: 300, offset: off })) || [];
+      if (seq !== m.seq || this._qm !== m) return;
+      Object.assign(m, { qid, q, cur: q?.current_index, off, items, loading: false, err: null });
+    } catch (e) { if (seq === m.seq) Object.assign(m, { loading: false, err: e.message || String(e) }); }
+    this._renderSheet();
+  }
+  async _qmCmd(command, args, ok) {
+    const m = this._qm; if (!m?.qid) return;
+    try { await this._api(command, { queue_id: m.qid, ...args }); if (ok) this._toast(ok); }
+    catch (e) { this._toast(`Couldn't change the queue: ${e.message || e}`, true); }
+    setTimeout(() => this._qmLoad(), 350);
+  }
+  _qmAuto() { const m = this._qm; if (!m?.q) return; const v = !m.q.autoplay_enabled; m.q.autoplay_enabled = v; this._renderSheet(); this._qmCmd("player_queues/autoplay", { autoplay_enabled: v }, v ? "Autoplay on" : "Autoplay off"); }
+  _qmRow(what, qid) {
+    const m = this._qm; if (!m || !qid) return;
+    const i = m.items.findIndex((x) => x.queue_item_id === qid); if (i < 0) return;
+    const abs = m.off + i;
+    if (what === "play") { if (abs === m.cur) return; this._sheet = null; this._renderSheet(); this._setBusy("skip"); this._qmCmd("player_queues/play_index", { index: qid }); }
+    else if (what === "next") { if (abs <= (m.cur ?? -1) + 1) return; const [it] = m.items.splice(i, 1); m.items.splice((m.cur ?? -1) + 1 - m.off, 0, it); this._renderSheet(); this._qmCmd("player_queues/move_item", { queue_item_id: qid, pos_shift: 0 }, "Playing next"); }
+    else if (what === "del") { m.items.splice(i, 1); this._renderSheet(); this._qmCmd("player_queues/delete_item", { item_id_or_index: qid }); }
+  }
+  _qmHtml() {
+    const m = this._qm || {}, q = m.q, h = this._hass;
+    const name = this._pname(this._players().find((p) => p.entity === m.ent) || { entity: m.ent });
+    const head = `<header class="sh"><div class="ttl">${icon("lu:list-music")}<div><h2>Queue</h2><p>${$esc(name)}${q ? ` · ${q.items} song${q.items === 1 ? "" : "s"}` : ""}</p></div></div>
+      <div class="qhr">${q ? `<button class="tog ${q.autoplay_enabled ? "on" : ""}" data-act="qauto" aria-pressed="${!!q.autoplay_enabled}"><span class="tl"><b>Autoplay</b><small>Keep playing similar music when the queue ends</small></span><i></i></button>` : ""}
+      <button class="x" data-act="close">${icon("lu:x")}</button></div></header>`;
+    if (m.setup) return `${head}<div class="qmsg">${icon("lu:list-music")}<b>Queue editing isn't set up yet</b><span>It needs the <code>rest_command.music_assistant_api</code> service in Home Assistant.</span></div>`;
+    if (m.loading && !m.items.length) return `${head}<div class="qmsg">${icon("mdi:loading", "spin")}<span>Loading the queue…</span></div>`;
+    if (m.err) return `${head}<div class="qmsg">${icon("lu:list-music")}<b>Couldn't load the queue</b><span>${$esc(m.err)}</span></div>`;
+    if (!m.items.length) return `${head}<div class="qmsg">${icon("lu:list-music")}<b>The queue is empty</b><span>Play something from the library to fill it.</span></div>`;
+    const cur = m.cur ?? -1;
+    const rows = m.items.map((it, i) => {
+      const abs = m.off + i, st = abs < cur ? "past" : abs === cur ? "now" : "up";
+      const mi = it.media_item || {}, [ar, ti] = mi.name ? [wpmuArtists(mi), mi.name] : wpmuSplit(it.name), img = this._maImg(it);
+      return `<div class="qr ${st}" data-qid="${$esc(it.queue_item_id)}">
+        ${st === "up" ? `<span class="qh" data-drag="1" aria-label="Drag to reorder">${icon("mdi:drag-horizontal-variant")}</span>` : `<span class="qh off">${st === "now" ? icon("lu:audio-lines") : ""}</span>`}
+        <span class="rimg">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : icon("lu:music")}</span>
+        <span class="qt"><b>${$esc(ti)}</b><small>${st === "now" ? "Now playing · " : ""}${$esc(ar)}</small></span>
+        <span class="qd">${wpmuTime(it.duration)}</span>
+        ${st === "up" ? `${abs > cur + 1 ? `<button class="qb" data-qdo="next" aria-label="Play next">${icon("lu:list-start")}</button>` : `<span class="qb ph"></span>`}<button class="qb" data-qdo="del" aria-label="Remove">${icon("lu:x")}</button>` : `<span class="qb ph"></span><span class="qb ph"></span>`}
+      </div>`;
+    }).join("");
+    const up = q ? Math.max(0, q.items - cur - 1) : 0;
+    return `${head}
+      <div class="qbar"><span>${up} up next</span>
+        <button class="btn sm" data-act="qhist">${icon(m.hist ? "mdi:eye-off-outline" : "mdi:history")}${m.hist ? "Hide played" : "Show played"}</button>
+        <button class="btn sm ${m.clearArm ? "warn" : ""}" data-act="qclear">${icon("mdi:playlist-remove")}${m.clearArm ? "Tap again to clear" : "Clear queue"}</button></div>
+      <div class="ql" id="ql">${rows}</div>`;
+  }
+  // Drag a row by its handle; the others slide out of the way, and the drop moves the item in Music Assistant.
+  _qmDragStart(e) {
+    const hd = e.target.closest?.("[data-drag]"); if (!hd || !this._qm) return;
+    const row = hd.closest(".qr"), list = row.parentElement; e.preventDefault();
+    const rows = [...list.querySelectorAll(".qr")], from = rows.indexOf(row);
+    const first = rows.findIndex((r) => r.classList.contains("up")), H = row.getBoundingClientRect().height + 6;
+    const d = this._qmDrag = { row, rows, from, to: from, first, H, y0: e.clientY, list, top0: list.scrollTop, pid: e.pointerId };
+    row.classList.add("drag"); try { hd.setPointerCapture(e.pointerId); } catch (_) {}
+    const move = (ev) => {
+      if (ev.pointerId !== d.pid) return;
+      const dy = ev.clientY - d.y0 + (list.scrollTop - d.top0);
+      row.style.transform = `translateY(${dy}px)`;
+      d.to = Math.max(d.first, Math.min(rows.length - 1, d.from + Math.round(dy / H)));
+      rows.forEach((r, k) => { if (r === row) return; const sh = d.to > d.from && k > d.from && k <= d.to ? -H : d.to < d.from && k < d.from && k >= d.to ? H : 0; r.style.transform = sh ? `translateY(${sh}px)` : ""; });
+      const b = list.getBoundingClientRect();                        // edge auto-scroll
+      if (ev.clientY < b.top + 50) list.scrollTop -= 12; else if (ev.clientY > b.bottom - 50) list.scrollTop += 12;
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== d.pid) return;
+      hd.removeEventListener("pointermove", move); hd.removeEventListener("pointerup", up); hd.removeEventListener("pointercancel", up);
+      rows.forEach((r) => { r.style.transform = ""; r.classList.remove("drag"); });
+      this._qmDrag = null; this._qmDragged = true; setTimeout(() => { this._qmDragged = false; }, 50);
+      const m = this._qm, shift = d.to - d.from; if (!shift || !m) { this._renderSheet(); return; }
+      const [it] = m.items.splice(d.from, 1); m.items.splice(d.to, 0, it);
+      const host = this.shadowRoot.getElementById("sheet"); if (host) host._h = null;
+      this._renderSheet(); this._qmCmd("player_queues/move_item", { queue_item_id: it.queue_item_id, pos_shift: shift });
+    };
+    hd.addEventListener("pointermove", move); hd.addEventListener("pointerup", up); hd.addEventListener("pointercancel", up);
+  }
+
   /* ---------- lyrics ---------- */
   _lyKey(s) { return `${s.attributes.media_artist}|${s.attributes.media_title}`; }
   async _loadLyrics(s) {
     const key = this._lyKey(s), a = s.attributes;
     this._ly = { key, data: undefined };
-    this._set("stage", `<div class="lyrics"><p class="lmsg">${icon("lu:mic-vocal")}Finding lyrics…</p></div>`);
+    this._set(this._lyT(), `<div class="lyrics"><p class="lmsg">${icon("lu:mic-vocal")}Finding lyrics…</p></div>`);
     const artist = (a.media_artist || "").split(/,| & | feat\.? /i)[0].trim();
     const data = await wpmuLyrics(artist, (a.media_title || "").replace(/\s*[-(\[]\s*(remaster|live|feat|with)[^)\]]*[)\]]?/i, "").trim(), a.media_album_name, a.media_duration);
     if (this._ly?.key !== key) return;
     this._ly.data = data; this._ly.cur = -1;
     this._renderLyrics();
   }
+  _lyT() { return this._full ? "lyrbox" : "stage"; }
   _renderLyrics() {
     const d = this._ly?.data;
+    if (d === undefined) { this._set(this._lyT(), `<div class="lyrics"><p class="lmsg">${icon("lu:mic-vocal")}Finding lyrics…</p></div>`); return; }
     if (!d || (!d.lines.length)) {
-      this._set("stage", `<div class="lyrics"><p class="lmsg">${icon("lu:mic-vocal")}${d?.instrumental ? "Instrumental" : "No lyrics found for this song"}</p></div>`);
+      this._set(this._lyT(), `<div class="lyrics"><p class="lmsg">${icon("lu:mic-vocal")}${d?.instrumental ? "Instrumental" : "No lyrics found for this song"}</p></div>`);
       return;
     }
-    this._set("stage", `<div class="lyrics ${d.synced ? "sync" : "plain"}" id="lyr"><div class="lpad"></div>${d.lines.map((l, i) => `<p class="ll" data-i="${i}" ${d.synced ? `data-act="lyseek" data-t="${l.t}"` : ""}>${l.text ? $esc(l.text) : "♪"}</p>`).join("")}<div class="lpad"></div></div>`);
+    this._set(this._lyT(), `<div class="lyrics ${d.synced ? "sync" : "plain"}" id="lyr"><div class="lpad"></div>${d.lines.map((l, i) => `<p class="ll" data-i="${i}" ${d.synced ? `data-act="lyseek" data-t="${l.t}"` : ""}>${l.text ? $esc(l.text) : "♪"}</p>`).join("")}<div class="lpad"></div></div>`);
     this._ly.cur = -1; this._onTick();
   }
   _hiLyric(pos) {
@@ -476,7 +604,9 @@ class WpMedia extends WpBase {
           <button class="act" data-do="radio">${icon("lu:radio")}Start radio</button>
         </div>`;
     }
-    const html = `<div class="scrim" data-act="close"></div><div class="sheet ${this._sheet === "speakers" ? "wide" : ""}">${inner}</div>`;
+    else if (this._sheet === "queue") inner = this._qmHtml();
+    const html = `<div class="scrim" data-act="close"></div><div class="sheet ${this._sheet === "speakers" ? "wide" : this._sheet === "queue" ? "qsheet" : ""}">${inner}</div>`;
+    if (this._sheet === "queue" && this._qmDrag) return;              // never rebuild under a finger
     if (host._h !== html) { host._h = html; host.innerHTML = html; }
   }
   _toast(msg, bad) {
@@ -495,6 +625,9 @@ class WpMedia extends WpBase {
       const q = this.shadowRoot.getElementById("q"); if (q) q.value = "";
       this._renderHead(); this._loadLib(); this.shadowRoot.getElementById("body").scrollTop = 0; return;
     }
+    if ((el = g("[data-qdo]"))) { e.stopPropagation(); this._qmRow(el.dataset.qdo, el.closest("[data-qid]")?.dataset.qid); return; }
+    if (g("[data-drag]")) return;
+    if ((el = g("[data-qid]"))) { if (!this._qmDragged) this._qmRow("play", el.dataset.qid); return; }
     if ((el = g("[data-move]"))) { e.stopPropagation(); const to = el.dataset.move, from = this._selEntity(); this._sheet = null; this._renderSheet();
       this._sel = to; this._setBusy("play"); this._toast("Moving music…");
       this._hass.callService("music_assistant", "transfer_queue", { source_player: from, auto_play: true }, { entity_id: to }).catch((err) => { this._busy = null; this._npSig = null; this._updateNp(); this._toast(`Couldn't move: ${err.message || err}`, true); });
@@ -531,6 +664,10 @@ class WpMedia extends WpBase {
         case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
         case "lyseek": { const t = +el.dataset.t; if (isFinite(t)) this._mp("media_seek", { seek_position: Math.max(0, Math.floor(t)) }); break; }
         case "full": this._setFull(!this._full); break;
+        case "queue": this._qmOpen(); break;
+        case "qauto": this._qmAuto(); break;
+        case "qhist": this._qm.hist = !this._qm.hist; this._qmLoad(); break;
+        case "qclear": if (this._qm.clearArm) { this._qm.clearArm = false; this._qmCmd("player_queues/clear", {}, "Queue cleared"); } else { this._qm.clearArm = true; this._renderSheet(); setTimeout(() => { if (this._qm?.clearArm) { this._qm.clearArm = false; this._renderSheet(); } }, 4000); } break;
         case "lyrics": this._showLyrics = !this._showLyrics; this._ly = null; this._npSig = null; this._updateNp(); break;
         case "clear": { const q = this.shadowRoot.getElementById("q"); q.value = ""; this._doSearch(""); break; }
         case "back": this._stack.pop(); this._renderBody(); if (!this._stack.length && this._scrollMem != null) { this.shadowRoot.getElementById("body").scrollTop = this._scrollMem; } break;
@@ -549,16 +686,6 @@ const WPMU_CSS = `
   .ttl { display:flex; gap: 10px; align-items:center; } .ttl > svg.lu, .ttl > ha-icon { --mdc-icon-size: 26px; color: var(--wp-accent); } h2 { margin:0; font-size: 22px; }
   /* now playing */
   .np { position: relative; overflow: hidden; padding: 16px 20px 14px; display:flex; flex-direction:column; gap: 10px; }
-  .npbg { position:absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(60px) saturate(1.3); opacity: .35; pointer-events:none; transition: background-image .6s; }
-  :host(:not([dark])) .npbg { opacity: .22; }
-  /* legibility over the artwork tint: a wash of the card colour above the blur, and a soft halo behind the text */
-  .npscrim { position:absolute; inset: 0; pointer-events:none; background: radial-gradient(ellipse at 50% 60%, color-mix(in srgb, var(--wp-card) 55%, transparent), color-mix(in srgb, var(--wp-card) 30%, transparent)); }
-  .np > *:not(.npbg):not(.npscrim) { position: relative; }
-  .np .tt, .np .ta, .np .times, .np .ttl h2, .np .vol b, .np .paused { text-shadow: 0 0 2px var(--wp-card), 0 1px 12px color-mix(in srgb, var(--wp-card) 85%, transparent); }
-  .np .cb, .np .pill, .np .spk, .np .fs { background: color-mix(in srgb, var(--wp-card-2) 94%, transparent); box-shadow: 0 2px 10px rgba(0,0,0,.18); }
-  .np .cb.on { background: color-mix(in srgb, var(--wp-accent) 16%, var(--wp-card-2)); }
-  .np .pill.on { background: var(--wp-accent); }
-  .np .next { background: color-mix(in srgb, var(--wp-card-2) 92%, transparent); }
   .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
   .spk { display:flex; align-items:center; gap: 8px; min-width: 0; max-width: 62%; padding: 9px 14px; border-radius: 999px; border:1px solid var(--wp-border); background: color-mix(in srgb, var(--wp-card-2) 88%, transparent); font-weight: 700; font-size: 16px; }
@@ -574,13 +701,21 @@ const WPMU_CSS = `
     grid-template-areas: "head head" "stage ." "stage meta" "stage prog" "stage ctl" "stage foot" "stage next" "stage ."; }
   .wrap.full .nph { grid-area: head; } .wrap.full .stage { grid-area: stage; justify-content: flex-end; } .wrap.full .meta { grid-area: meta; text-align: left; gap: 6px; }
   .wrap.full .prog { grid-area: prog; } .wrap.full .ctl { grid-area: ctl; gap: 20px; } .wrap.full .foot { grid-area: foot; } .wrap.full .next { grid-area: next; }
+  .lyrbox { display: none; min-height: 0; }
+  .wrap.full.lyon .np { grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto;
+    grid-template-areas: "head head" "stage meta" "stage lyr" "stage prog" "stage ctl" "stage foot" "stage next"; row-gap: 12px; }
+  .wrap.full.lyon .lyrbox { display:block; grid-area: lyr; }
+  .wrap.full.lyon .stage { align-self: stretch; justify-content: center; align-items: center; min-height: 0; }
+  .wrap.full.lyon .art { height: auto; width: 100%; max-height: 100%; }
+  .wrap.full.lyon .tt { font-size: 32px; -webkit-line-clamp: 1; } .wrap.full.lyon .ta { font-size: 18px; }
+  .wrap.full.lyon .cb { width: 60px; height: 60px; } .wrap.full.lyon .cb.main { width: 82px; height: 82px; }
+  .wrap.full.lyon .ll { text-align: left; font-size: 25px; } .wrap.full.lyon .ll.on { transform: none; }
   .wrap.full .tt { font-size: 40px; white-space: normal; display:-webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.1; }
   .wrap.full .ta { font-size: 21px; white-space: normal; }
   .wrap.full .cb { width: 68px; height: 68px; } .wrap.full .cb svg.lu { --mdc-icon-size: 30px; }
   .wrap.full .cb.main { width: 96px; height: 96px; } .wrap.full .cb.main svg.lu { --mdc-icon-size: 42px; }
   .wrap.full .times { font-size: 15px; } .wrap.full .art { border-radius: 24px; }
   .wrap.full .ll { font-size: 27px; } .wrap.full .plain .ll { font-size: 21px; }
-  .wrap.full .npbg { opacity: .45; } :host(:not([dark])) .wrap.full .npbg { opacity: .28; }
   .spk span { overflow:hidden; text-overflow: ellipsis; white-space: nowrap; } .spk svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); } .spk .dd { --mdc-icon-size: 20px; color: var(--wp-muted); }
   .stage { flex: 1 1 auto; min-height: 0; display:flex; align-items:center; justify-content:center; }
   .art { height: 100%; max-height: 100%; aspect-ratio: 1; max-width: 100%; border-radius: 18px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); box-shadow: 0 18px 40px rgba(0,0,0,.35); display:grid; place-items:center; }
@@ -615,7 +750,7 @@ const WPMU_CSS = `
   .lyrics::-webkit-scrollbar { display: none; } .lpad { height: 40%; }
   .lyrics { overflow-x: hidden; padding: 0 14px; }
   .ll { margin: 0; padding: 6px 4px; font-size: 21px; font-weight: 800; line-height: 1.28; text-align: center; color: var(--wp-faint); overflow-wrap: anywhere; hyphens: auto; transition: color .3s, transform .3s; }
-  .sync .ll { cursor: pointer; } .ll.on { color: var(--wp-text); transform: scale(1.02); text-shadow: 0 0 2px var(--wp-card), 0 1px 12px color-mix(in srgb, var(--wp-card) 85%, transparent); }
+  .sync .ll { cursor: pointer; } .ll.on { color: var(--wp-text); transform: scale(1.02); }
   .plain .ll { color: var(--wp-text); font-size: 18px; font-weight: 700; padding: 4px 6px; }
   .lmsg { height: 100%; margin: 0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap: 12px; color: var(--wp-muted); font-size: 18px; font-weight: 600; } .lmsg svg.lu { --mdc-icon-size: 44px; color: var(--wp-faint); }
   /* library */
@@ -662,7 +797,32 @@ const WPMU_CSS = `
   /* sheets */
   .scrim { position: fixed; inset: 0; background: rgba(3,8,20,.55); backdrop-filter: blur(6px); z-index: 20; animation: wpmuf .2s; }
   .sheet { position: fixed; z-index: 21; left: 50%; top: 50%; transform: translate(-50%,-50%); width: min(560px, 92vw); max-height: 86vh; overflow:auto; background: var(--wp-card); border:1px solid var(--wp-border); border-radius: 28px; box-shadow: 0 30px 80px rgba(0,0,0,.45); padding-bottom: 18px; animation: wpmup .22s cubic-bezier(.2,.9,.3,1.2); }
-  .sheet.wide { width: min(720px, 92vw); } :host(:not([dark])) .sheet { background: #fff; }
+  .sheet.wide { width: min(720px, 92vw); }
+  /* queue manager */
+  .sheet.qsheet { width: min(820px, 94vw); height: 86vh; display:flex; flex-direction:column; overflow: hidden; padding-bottom: 0; }
+  .qhr { display:flex; align-items:center; gap: 12px; }
+  .tog { display:flex; align-items:center; gap: 12px; padding: 8px 10px 8px 14px; border-radius: 16px; border: 1px solid var(--wp-border); background: var(--wp-card-2); text-align: left; }
+  .tog .tl { display:flex; flex-direction:column; } .tog b { font-size: 15px; } .tog small { color: var(--wp-muted); font-size: 12px; font-weight: 600; max-width: 220px; }
+  .tog i { flex: none; width: 50px; height: 30px; border-radius: 15px; background: var(--wp-track); position: relative; transition: background .2s; }
+  .tog i::after { content:""; position:absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.3); transition: transform .2s; }
+  .tog.on i { background: var(--wp-accent); } .tog.on i::after { transform: translateX(20px); }
+  .qbar { display:flex; align-items:center; gap: 10px; padding: 12px 22px; border-bottom: 1px solid var(--wp-border); color: var(--wp-muted); font-weight: 700; font-size: 14px; }
+  .qbar > span { flex: 1; } .btn.warn { background: var(--wp-bad); color: #fff; border-color: transparent; }
+  .ql { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 14px 18px; display:flex; flex-direction:column; gap: 6px; overscroll-behavior: contain; }
+  .qr { display:flex; align-items:center; gap: 12px; padding: 8px 10px 8px 4px; border-radius: 16px; border: 1px solid transparent; background: var(--wp-card-2); cursor: pointer; transition: transform .18s; touch-action: pan-y; }
+  .qr.now { border-color: var(--wp-accent); background: color-mix(in srgb, var(--wp-accent) 12%, var(--wp-card-2)); }
+  .qr.past { opacity: .5; }
+  .qr.drag { transition: none; z-index: 2; position: relative; box-shadow: 0 14px 30px rgba(0,0,0,.35); border-color: var(--wp-border-hi); }
+  .qh { flex: none; width: 40px; align-self: stretch; display:grid; place-items:center; color: var(--wp-faint); touch-action: none; cursor: grab; }
+  .qh.off { cursor: default; color: var(--wp-accent); } .qh ha-icon, .qh svg.lu { --mdc-icon-size: 24px; }
+  .qr .rimg { width: 48px; height: 48px; border-radius: 10px; }
+  .qt { flex: 1; min-width: 0; display:flex; flex-direction:column; } .qt b, .qt small { white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .qt b { font-size: 16px; } .qt small { color: var(--wp-muted); font-size: 13px; font-weight: 600; }
+  .qd { color: var(--wp-faint); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .qb { flex: none; width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--wp-border); background: var(--wp-card); display:grid; place-items:center; color: var(--wp-muted); } .qb svg.lu { --mdc-icon-size: 19px; }
+  .qb.ph { visibility: hidden; }
+  .qmsg { flex: 1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap: 8px; padding: 40px; color: var(--wp-muted); text-align:center; font-weight: 600; }
+  .qmsg svg.lu, .qmsg ha-icon { --mdc-icon-size: 44px; color: var(--wp-faint); } .qmsg b { color: var(--wp-text); font-size: 18px; } .qmsg code { font-size: 13px; }
+  .next { cursor: pointer; } .next:active { transform: scale(.99); } :host(:not([dark])) .sheet { background: #fff; }
   @keyframes wpmuf { from { opacity: 0; } } @keyframes wpmup { from { opacity: 0; transform: translate(-50%,-50%) scale(.96); } }
   .sh { display:flex; justify-content:space-between; align-items:center; gap: 12px; padding: 18px 22px; border-bottom: 1px solid var(--wp-border); } .sh .ttl { min-width: 0; } .sh h2 { font-size: 21px; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .sh p { margin: 2px 0 0; color: var(--wp-muted); font-weight: 600; }
   .x { width: 54px; height: 54px; border-radius: 50%; border:1px solid var(--wp-border); background: var(--wp-card-2); display:grid; place-items:center; flex: none; } .x svg.lu { --mdc-icon-size: 24px; }
