@@ -155,7 +155,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.17.0";
+const WP_VERSION = "0.17.1";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2376,8 +2376,14 @@ class WpMedia extends WpBase {
    * is heard. The tablet syncs its clock to the server, holds the frames until they are due and runs a small FFT on
    * each one: about 40 frames a second, nothing heavy. The meter only appears while real frames arrive; it connects
    * only while it is on screen and the speaker plays, and needs visualizer_token (an MA token) in the card config. */
+  // The MA token: visualizer_token in the card config, or the "token" attribute of visualizer_token_entity (a template
+  // sensor fed from secrets.yaml); a leading "Bearer " is dropped so the rest_command's secret can be reused.
+  _vizToken() {
+    const e = this._config.visualizer_token_entity, raw = e ? this._hass?.states[e]?.attributes.token : this._config.visualizer_token;
+    return typeof raw === "string" ? raw.replace(/^Bearer\s+/i, "").trim() : "";
+  }
   _vizWanted() {
-    return !!this._config.visualizer_token && !this._vizAuthFail && this._full && !this.shadowRoot.getElementById("wrap")?.classList.contains("lyon")
+    return !!this._vizToken() && !this._vizAuthFail && this._full && !this.shadowRoot.getElementById("wrap")?.classList.contains("lyon")
       && this._st()?.state === "playing" && !!this._st()?.attributes.active_queue && document.visibilityState !== "hidden";
   }
   _vizSync() {
@@ -2399,7 +2405,7 @@ class WpMedia extends WpBase {
     ws.binaryType = "arraybuffer";
     const nowUs = () => Math.round(performance.now() * 1000);
     const ping = () => ws.readyState === 1 && ws.send(JSON.stringify({ type: "client/time", payload: { client_transmitted: nowUs() } }));
-    ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token: this._config.visualizer_token }));
+    ws.onopen = () => ws.send(JSON.stringify({ type: "auth", token: this._vizToken() }));
     ws.onmessage = (ev) => {
       if (typeof ev.data === "string") {
         let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
