@@ -156,7 +156,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.18.0";
+const WP_VERSION = "0.18.1";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2062,7 +2062,7 @@ const WP_SIDE_CSS = `
   .tv.off .tvt { color: var(--wp-muted); } .tv.off .tvh ha-icon { color: var(--wp-muted); }
   .tvtop { display:flex; align-items:flex-start; gap: 12px; }
   .tvtx { flex: 1; min-width: 0; display:flex; flex-direction:column; gap: 2px; }
-  .tvart.sq { width: 74px; max-width: 74px; } .mus .tvh ha-icon, .mus .tvh svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); }
+  .tvart.sq { width: auto; max-width: 132px; object-fit: contain; }   /* music art: whole picture, any shape */ .mus .tvh ha-icon, .mus .tvh svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); }
   .mprog { height: 4px; border-radius: 2px; background: var(--wp-track); margin: 8px 0 2px; overflow: hidden; } .mprog i { display:block; height: 100%; background: var(--wp-accent); transition: width 1s linear; }
   .tvart { flex: none; height: 74px; width: auto; max-width: 132px; object-fit: cover; border-radius: 10px; border: 1px solid var(--wp-border); box-shadow: 0 4px 14px rgba(0,0,0,.25); background: var(--wp-card-2); }
   .tvc { position: relative; padding: 14px 16px; display:flex; flex-direction:column; gap: 2px; }
@@ -2531,7 +2531,7 @@ class WpMedia extends WpBase {
     this._npSig = sig;
     const mi = rq?.item?.media_item, art = active ? wpmuArt(s) : mi?.image || "";
     if (!active && mi) {
-      this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
+      this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onload="this.parentNode.style.setProperty('--ar',Math.min(5,Math.max(.2,this.naturalWidth/this.naturalHeight||1)))" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
       this._set("meta", `<b class="tt">${$esc(mi.name || wpmuSplit(rq.item.name)[1])}</b><span class="ta">${$esc(wpmuArtists(mi) || wpmuSplit(rq.item.name)[0])}${mi.album?.name ? ` · ${$esc(mi.album.name)}` : ""}</span><span class="paused">Paused · tap play to resume</span>`);
     } else if (!active) {
       this._set("stage", `<div class="art empty">${icon("lu:music")}</div>`);
@@ -2540,7 +2540,7 @@ class WpMedia extends WpBase {
       // lyrics take the artwork's place, except full screen, where they sit beside it (#lyrbox)
       const side = this._showLyrics && this._full;
       if (this._showLyrics) { if (trackChanged || !this._ly || this._ly.key !== this._lyKey(s)) this._loadLyrics(s); else this._renderLyrics(); }
-      if (!this._showLyrics || side) this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
+      if (!this._showLyrics || side) this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onload="this.parentNode.style.setProperty('--ar',Math.min(5,Math.max(.2,this.naturalWidth/this.naturalHeight||1)))" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
       this._set("meta", `<b class="tt">${$esc(a.media_title)}</b><span class="ta">${$esc(a.media_artist || "")}${a.media_album_name ? ` · ${$esc(a.media_album_name)}` : ""}</span>${this._qualHtml(a)}`);
     }
     if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; if (active) this._loadNext(); if (this._sheet === "queue") this._qmLoad(); }
@@ -3142,7 +3142,6 @@ const WPMU_CSS = `
     grid-template-areas: "head head" "stage meta" "stage lyr" "stage prog" "stage ctl" "stage foot" "stage next"; row-gap: 12px; }
   .wrap.full.lyon .lyrbox { display:block; grid-area: lyr; }
   .wrap.full.lyon .stage { align-self: stretch; justify-content: center; align-items: center; min-height: 0; }
-  .wrap.full.lyon .art { height: auto; width: 100%; max-height: 100%; }
   .wrap.full.lyon .tt { font-size: 32px; -webkit-line-clamp: 1; } .wrap.full.lyon .ta { font-size: 18px; }
   .wrap.full.lyon .cb { width: 60px; height: 60px; } .wrap.full.lyon .cb.main { width: 82px; height: 82px; }
   .wrap.full.lyon .ll { text-align: left; font-size: 25px; } .wrap.full.lyon .ll.on { transform: none; }
@@ -3153,9 +3152,11 @@ const WPMU_CSS = `
   .wrap.full .times { font-size: 15px; } .wrap.full .art { border-radius: 24px; }
   .wrap.full .ll { font-size: 27px; } .wrap.full .plain .ll { font-size: 21px; }
   .spk span { overflow:hidden; text-overflow: ellipsis; white-space: nowrap; } .spk svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); } .spk .dd { --mdc-icon-size: 20px; color: var(--wp-muted); }
-  .stage { flex: 1 1 auto; min-height: 0; display:flex; align-items:center; justify-content:center; }
-  .art { height: 100%; max-height: 100%; aspect-ratio: 1; max-width: 100%; border-radius: 18px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); box-shadow: 0 18px 40px rgba(0,0,0,.35); display:grid; place-items:center; }
-  .art img { width:100%; height:100%; object-fit: cover; display:block; } .art svg.lu { --mdc-icon-size: 72px; color: var(--wp-faint); } .art.empty { box-shadow: none; }
+  .stage { flex: 1 1 auto; min-height: 0; display:flex; align-items:center; justify-content:center; container-type: size; }
+  /* the frame takes the artwork's own shape (--ar, set when it loads) and the largest size that fits the stage,
+     so podcast art of any aspect shows whole */
+  .art { --ar: 1; aspect-ratio: var(--ar); width: min(100cqw, calc(100cqh * var(--ar))); border-radius: 18px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); box-shadow: 0 18px 40px rgba(0,0,0,.35); display:grid; place-items:center; }
+  .art img { width:100%; height:100%; object-fit: contain; display:block; } .art svg.lu { --mdc-icon-size: 72px; color: var(--wp-faint); } .art.empty { box-shadow: none; }
   .meta { display:flex; flex-direction:column; gap: 2px; min-height: 54px; text-align: center; }
   .tt { font-size: 24px; font-weight: 800; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; } .ta { color: var(--wp-muted); font-size: 16px; font-weight: 600; white-space: nowrap; overflow:hidden; text-overflow: ellipsis; }
   .idle .ta { white-space: normal; }

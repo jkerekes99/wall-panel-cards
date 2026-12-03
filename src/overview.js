@@ -594,7 +594,7 @@ const WP_SIDE_CSS = `
   .tv.off .tvt { color: var(--wp-muted); } .tv.off .tvh ha-icon { color: var(--wp-muted); }
   .tvtop { display:flex; align-items:flex-start; gap: 12px; }
   .tvtx { flex: 1; min-width: 0; display:flex; flex-direction:column; gap: 2px; }
-  .tvart.sq { width: 74px; max-width: 74px; } .mus .tvh ha-icon, .mus .tvh svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); }
+  .tvart.sq { width: auto; max-width: 132px; object-fit: contain; }   /* music art: whole picture, any shape */ .mus .tvh ha-icon, .mus .tvh svg.lu { --mdc-icon-size: 20px; color: var(--wp-accent); }
   .mprog { height: 4px; border-radius: 2px; background: var(--wp-track); margin: 8px 0 2px; overflow: hidden; } .mprog i { display:block; height: 100%; background: var(--wp-accent); transition: width 1s linear; }
   .tvart { flex: none; height: 74px; width: auto; max-width: 132px; object-fit: cover; border-radius: 10px; border: 1px solid var(--wp-border); box-shadow: 0 4px 14px rgba(0,0,0,.25); background: var(--wp-card-2); }
   .tvc { position: relative; padding: 14px 16px; display:flex; flex-direction:column; gap: 2px; }
