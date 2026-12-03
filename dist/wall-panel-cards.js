@@ -156,7 +156,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.18.1";
+const WP_VERSION = "0.19.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2157,11 +2157,14 @@ window.customCards.push(
 const WPMU_SEL_KEY = "wall-panel-media-player";
 const wpmuIsMa = (s) => !!s && (s.attributes.app_id === "music_assistant" || s.attributes.source === "Music Assistant Queue");
 const wpmuActive = (s) => !!s && ["playing", "paused", "buffering"].includes(s.state) && wpmuIsMa(s) && !!s.attributes.media_title;
-function wpmuPos(s) {
+function wpmuPos(s, speed = 1) {
   const a = s?.attributes || {}; let p = num(a.media_position) ?? 0;
-  if (s?.state === "playing" && a.media_position_updated_at) p += (Date.now() - Date.parse(a.media_position_updated_at)) / 1000;
+  if (s?.state === "playing" && a.media_position_updated_at) p += ((Date.now() - Date.parse(a.media_position_updated_at)) / 1000) * (speed || 1);
   return a.media_duration ? Math.max(0, Math.min(p, a.media_duration)) : Math.max(0, p);
 }
+// Podcast episodes can play faster or slower (Music Assistant allows 0.5–3×); these are the steps the button cycles.
+const WPMU_SPEEDS = [1, 1.25, 1.5, 2, 3];
+const wpmuIsEpisode = (s) => /:\/\/podcast_episode\//.test(s?.attributes?.media_content_id || "");
 const wpmuTime = (t) => { if (t == null || !isFinite(t)) return "–:––"; t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(s).padStart(2, "0")}`; };
 // The id part of a media uri ("spotify--abc://track/<id>" → "<id>"): Music Assistant matches start_item on it, and it is
 // the same for every account, while the uri's provider instance differs per account.
@@ -2340,6 +2343,7 @@ class WpMedia extends WpBase {
           <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
           <div class="ctl" id="ctl"></div>
           <div class="foot"><div class="vol">${icon("lu:volume-1")}<input type="range" min="0" max="100" step="1" id="vol"><b id="volv"></b></div>
+            <button class="pill spd" data-act="speed" id="spdbtn" aria-label="Playback speed" hidden></button>
             <button class="pill" data-act="lyrics" id="lybtn">${icon("lu:mic-vocal")}Lyrics</button></div>
           <div class="next" id="next" data-act="queue" role="button" aria-label="Open the queue"></div>
         </section>
@@ -2373,6 +2377,35 @@ class WpMedia extends WpBase {
     this.shadowRoot.getElementById("fsbtn")?.setAttribute("aria-label", this._full ? "Back to library" : "Full screen");
     this._npSig = null; this._updateNp();
   }
+  /* ---------- podcast playback speed ----------
+   * Shown only while a podcast episode plays. Music Assistant keeps the speed on the queue item (and carries it to the
+   * next episode); Home Assistant doesn't expose it, so it is read from and set through Music Assistant's own API. */
+  _noteSpeed(q) {
+    const sp = Number(q?.playback_speed ?? q?.current_item?.extra_attributes?.playback_speed);
+    if (q?.queue_id && isFinite(sp) && sp > 0) { this._spd = { qid: q.queue_id, id: q.current_item?.queue_item_id, v: sp }; this._renderSpeed(); }
+  }
+  _spdFor(s) { const sp = this._spd; return sp && wpmuIsEpisode(s) && sp.qid === s.attributes.active_queue ? sp.v : 1; }
+  _renderSpeed() {
+    const b = this.shadowRoot.getElementById("spdbtn"); if (!b) return;
+    const s = this._st(), show = wpmuActive(s) && wpmuIsEpisode(s) && (!!this._vizToken() || this._apiReady());
+    b.hidden = !show; if (!show) return;
+    const v = this._spdFor(s), txt = `${+v.toFixed(2)}×`;
+    if (b._t !== txt) { b._t = txt; b.innerHTML = `${icon("mdi:speedometer")}<span>${txt}</span>`; }
+    b.classList.toggle("on", v !== 1);
+  }
+  async _cycleSpeed() {
+    const s = this._st(); if (!wpmuIsEpisode(s)) return;
+    const qid = s.attributes.active_queue, cur = this._spdFor(s);
+    const next = WPMU_SPEEDS[(WPMU_SPEEDS.findIndex((x) => Math.abs(x - cur) < 0.01) + 1) % WPMU_SPEEDS.length];
+    const prev = this._spd; this._spd = { ...(prev || {}), qid, v: next }; this._renderSpeed();      // show it straight away
+    try {
+      if (this._vizToken()) await this._maCall("player_queues/set_playback_speed", { queue_id: qid, speed: next });
+      else throw new Error("Speed control needs the Music Assistant token");
+      this._toast(`Playback speed ${next}×`);
+    } catch (e) { this._spd = prev; this._renderSpeed(); this._toast(`Couldn't change speed: ${e.message || e}`, true); }
+    setTimeout(() => this._loadNext(), 1200);
+  }
+
   /* ---------- full-screen meter ----------
    * Real levels from Music Assistant's MilkDrop Visualizer plugin: its relay (/milkdrop_visualizer on the MA webserver)
    * streams the waveform MA is decoding for the speaker, 1024 samples per frame, stamped with the server time the audio
@@ -2557,6 +2590,7 @@ class WpMedia extends WpBase {
       <button class="cb" data-act="next" aria-label="Next">${icon("lu:skip-forward")}</button>
       <button class="cb ${rep !== "off" ? "on" : ""}" data-act="repeat" aria-label="Repeat">${icon(rep === "one" ? "lu:repeat-1" : "lu:repeat")}</button>`);
     this.shadowRoot.getElementById("lybtn").classList.toggle("on", !!this._showLyrics);
+    this._renderSpeed();
     this.shadowRoot.getElementById("np").classList.toggle("idle", !active && !mi);
     this._vizSync();
     this._onTick();
@@ -2565,7 +2599,7 @@ class WpMedia extends WpBase {
     if (!this._built || !this._hass) return;
     const s = this._st(); const a = s?.attributes || {};
     const act = wpmuActive(s), rq = !act && this._rq?.ent === this._sel ? this._rq : null;
-    const dur = act ? num(a.media_duration) : rq ? num(rq.item.duration) : null, pos = act ? wpmuPos(s) : rq ? num(rq.q.elapsed_time) : null;
+    const dur = act ? num(a.media_duration) : rq ? num(rq.item.duration) : null, pos = act ? wpmuPos(s, this._spdFor(s)) : rq ? num(rq.q.elapsed_time) : null;
     if (act && s.state === "playing" && Date.now() - (this._nextAt || 0) > 20000) this._loadNext();
     const f = this.shadowRoot.getElementById("fill");
     if (f) f.style.width = dur && pos != null ? `${(pos / dur) * 100}%` : "0%";
@@ -2610,7 +2644,7 @@ class WpMedia extends WpBase {
       const stale = (cur && !same(cur)) || same(nxt);
       if (stale && tries < 6) { this._nextT = setTimeout(() => this._loadNext(tries + 1), 1500); if (same(nxt)) this._set("next", ""); return; }
       this._set("next", stale ? "" : this._nextHtml(q));
-      if (!stale) this._setQual(q?.current_item);
+      if (!stale) { this._setQual(q?.current_item); this._noteSpeed(q); }
     } catch (_) { if (seq === this._nextSeq) this._set("next", ""); }
   }
   /* Source quality from the stream details: Music Assistant's own fidelity rating when present, else the codec. */
@@ -3089,6 +3123,7 @@ class WpMedia extends WpBase {
         case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
         case "lyseek": { const t = +el.dataset.t; if (isFinite(t)) this._mp("media_seek", { seek_position: Math.max(0, Math.floor(t)) }); break; }
         case "full": this._setFull(!this._full); break;
+        case "speed": this._cycleSpeed(); break;
         case "playlatest": { const det = this._stack[this._stack.length - 1]; if (det) this._play(det.uri, { start_item: "latest" }); break; }
         case "queue": this._qmOpen(); break;
         case "qauto": this._qmAuto(); break;
@@ -3120,6 +3155,8 @@ const WPMU_CSS = `
   .row.ep .rt { gap: 1px; } .row.ep.played .rt b { color: var(--wp-muted); }
   .epbar { display:block; height: 3px; border-radius: 2px; background: var(--wp-track); margin-top: 5px; max-width: 220px; overflow:hidden; } .epbar i { display:block; height: 100%; background: var(--wp-accent); }
   .eptick { --mdc-icon-size: 20px; color: var(--wp-good, #16a34a); flex: none; margin-right: 6px; }
+  .pill[hidden] { display: none; }
+  .pill.spd span { font-variant-numeric: tabular-nums; min-width: 3.2ch; text-align: left; }
   .wrap.full .qual { display: inline-flex; align-self: flex-start; }
   .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
