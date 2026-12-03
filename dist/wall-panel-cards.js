@@ -107,7 +107,8 @@ const WP_LUCIDE = {
 "headphones": "<path d=\"M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3\" />",
 "list-end": "<path d=\"M16 5H3\" /><path d=\"M16 12H3\" /><path d=\"M9 19H3\" /><path d=\"m16 16-3 3 3 3\" /><path d=\"M21 5v12a2 2 0 0 1-2 2h-6\" />",
 "maximize-2": "<path d=\"M15 3h6v6\" /><path d=\"m21 3-7 7\" /><path d=\"m3 21 7-7\" /><path d=\"M9 21H3v-6\" />",
-"minimize-2": "<path d=\"m14 10 7-7\" /><path d=\"M20 10h-6V4\" /><path d=\"m3 21 7-7\" /><path d=\"M4 14h6v6\" />"
+"minimize-2": "<path d=\"m14 10 7-7\" /><path d=\"M20 10h-6V4\" /><path d=\"m3 21 7-7\" /><path d=\"M4 14h6v6\" />",
+"podcast": "<path d=\"M12 17v4\" /> <path d=\"M18 11a6 6 0 00-3-5.197\" /> <path d=\"M2 11a10 10 0 015-8.662\" /> <path d=\"M22 11a10 10 0 00-5-8.662\" /> <path d=\"M6 11a6 6 0 013-5.197\" /> <path d=\"M9 21h6\" /> <rect x=\"10\" y=\"9\" width=\"4\" height=\"8\" rx=\"2\" />"
 };
 
 /* Music Assistant player icons: music-assistant/shared-icons 0.4.0 as vendored in music-assistant/frontend (Apache-2.0);
@@ -155,7 +156,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.17.2";
+const WP_VERSION = "0.18.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2213,6 +2214,7 @@ const WPMU_TABS = [
   { id: "liked", name: "Liked Songs", icon: "lu:heart" },
   { id: "albums", name: "Albums", icon: "lu:disc-3" },
   { id: "artists", name: "Artists", icon: "lu:users-round" },
+  { id: "podcasts", name: "Podcasts", icon: "lu:podcast" },
   { id: "recent", name: "Recent", icon: "lu:history" },
 ];
 const WPMU_LIB = {
@@ -2220,6 +2222,7 @@ const WPMU_LIB = {
   liked: { media_type: "track", order_by: "timestamp_added_desc" },
   albums: { media_type: "album", order_by: "timestamp_added_desc" },
   artists: { media_type: "artist", order_by: "name", album_artists_only: false },
+  podcasts: { media_type: "podcast", order_by: "name" },
   recent: { media_type: "track", order_by: "last_played_desc" },
 };
 const WPMU_PAGE = 60;
@@ -2653,7 +2656,7 @@ class WpMedia extends WpBase {
     return c;
   }
   _maImg(it) {
-    const im = it?.image || it?.media_item?.image || it?.media_item?.metadata?.images?.[0];
+    const im = it?.image || it?.metadata?.images?.[0] || it?.media_item?.image || it?.media_item?.metadata?.images?.[0];
     if (!im) return "";
     if (typeof im === "string") return im;
     const p = im.path || ""; if (!p) return "";
@@ -2840,6 +2843,7 @@ class WpMedia extends WpBase {
     const det = { uri: item.uri, title: item.name, sub: item.sub || "", image: item.image, type: item.media_type, loading: true };
     this._stack.push(det); this._renderBody();
     const body = this.shadowRoot.getElementById("body"); if (body) body.scrollTop = 0;
+    if (item.media_type === "podcast") { this._openPodcast(det, item); return; }
     try {
       const r = await this._hass.callWS({ type: "media_player/browse_media", entity_id: this._selEntity(), media_content_id: item.uri, media_content_type: item.media_type });
       det.children = r.children || []; det.image = det.image || r.thumbnail;
@@ -2851,9 +2855,9 @@ class WpMedia extends WpBase {
   /* ---------- library rendering ---------- */
   _tile(it, i, src) {
     const img = it.image || it.thumbnail;
-    const sub = it.media_type === "album" ? wpmuArtists(it) : it.media_type === "artist" ? "Artist" : it.media_type === "playlist" ? "Playlist" : wpmuArtists(it);
+    const sub = it.media_type === "album" ? wpmuArtists(it) : it.media_type === "artist" ? "Artist" : it.media_type === "playlist" ? "Playlist" : it.media_type === "podcast" ? "Podcast" : wpmuArtists(it);
     return `<button class="tile ${it.media_type === "artist" ? "round" : ""}" data-open="${i}" data-src="${src}">
-      <span class="cov">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${icon(it.media_type === "artist" ? "lu:user-round" : it.media_type === "album" ? "lu:disc-3" : "lu:list-music")}</span>
+      <span class="cov">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${icon(it.media_type === "artist" ? "lu:user-round" : it.media_type === "album" ? "lu:disc-3" : it.media_type === "podcast" ? "lu:podcast" : "lu:list-music")}</span>
       <b>${$esc(it.name || "Untitled")}</b><small>${$esc(sub)}</small></button>`;
   }
   _row(t, i, src, n) {
@@ -2871,7 +2875,18 @@ class WpMedia extends WpBase {
     const spin = `<div class="msg">${icon("mdi:loading", "spin")}Loading…</div>`;
     let html = "";
     const det = this._stack[this._stack.length - 1];
-    if (det) {
+    if (det && det.type === "podcast") {
+      const eps = det.episodes || [];
+      this._view = { episodes: eps };
+      html = `<div class="det">
+        <div class="dh"><button class="back" data-act="back">${icon("lu:chevron-left")}</button>
+          <span class="dcov">${det.image ? `<img src="${$esc(det.image)}" alt="">` : icon("lu:podcast")}</span>
+          <div class="dt"><small>Podcast</small><h3>${$esc(det.title || "Untitled")}</h3><span>${eps.length ? `${eps.length} episode${eps.length === 1 ? "" : "s"}` : ""}</span>
+            <div class="dact"><button class="btn acc" data-act="playlatest">${icon("lu:play")}Play latest</button></div></div></div>
+        ${det.loading ? spin : det.err ? `<div class="msg ${det.setup ? "" : "err"}">${$esc(det.err)}</div>` : !eps.length ? `<div class="msg">No episodes</div>` : ""}
+        ${eps.length ? `<div class="rows">${eps.map((ep, i) => this._epRow(ep, i)).join("")}</div>` : ""}
+      </div>`;
+    } else if (det) {
       const kids = det.children || [];
       const tracks = kids.filter((k) => !k.can_expand && k.can_play), folders = kids.filter((k) => k.can_expand);
       this._view = { tracks: tracks.map((k) => ({ ...k, uri: k.media_content_id })), folders: folders.map((k) => ({ uri: k.media_content_id, name: k.title, image: k.thumbnail, media_type: k.media_class === "album" ? "album" : k.media_class === "artist" ? "artist" : k.media_class === "playlist" ? "playlist" : k.media_content_type })) };
@@ -2909,6 +2924,64 @@ class WpMedia extends WpBase {
     if (html !== this._bodyHtml) { this._bodyHtml = html; body.innerHTML = html; }
   }
   _item(src, i) { return (this._view?.[src] || [])[i]; }
+  _epRow(ep, i) {
+    const d = ep.metadata?.release_date ? new Date(ep.metadata.release_date) : null;
+    const date = d && !isNaN(d) ? d.toLocaleDateString(this._hass?.locale?.language || undefined, { day: "numeric", month: "short", year: d.getFullYear() === new Date().getFullYear() ? undefined : "numeric" }) : "";
+    const dur = num(ep.duration), pos = ep.resume_position_ms ? ep.resume_position_ms / 1000 : 0;
+    const left = !ep.fully_played && pos > 30 && dur ? `${Math.max(1, Math.round((dur - pos) / 60))} min left` : "";
+    const meta = [date, ep.fully_played ? "Played" : left || (dur ? `${Math.round(dur / 60)} min` : "")].filter(Boolean).join(" · ");
+    const img = this._maImg(ep) || this._stack[this._stack.length - 1]?.image;
+    return `<div class="row ep ${ep.fully_played ? "played" : ""}" data-ep="${i}">
+      <span class="rimg">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${icon("lu:podcast")}</span>
+      <span class="rt"><b>${$esc(ep.name || "Episode")}</b><small>${$esc(meta)}</small>${left ? `<i class="epbar"><i style="width:${Math.min(100, (pos / dur) * 100)}%"></i></i>` : ""}</span>
+      ${ep.fully_played ? icon("lu:check", "eptick") : ""}</div>`;
+  }
+  /* Podcast episodes: Home Assistant can't list them, so ask Music Assistant over its own WebSocket API with the
+   * same token the level meter uses (visualizer_token_entity / visualizer_token). Episodes stream in pages. */
+  async _openPodcast(det, item) {
+    const id = String(item.uri || "").split("/").pop();
+    try {
+      if (!this._vizToken()) throw Object.assign(new Error("Listing episodes needs the Music Assistant token. Play latest still works."), { setup: true });
+      const eps = (await this._maCall("music/podcasts/podcast_episodes", { item_id: id, provider_instance_id_or_domain: "library" })) || [];
+      const t = (e) => { const x = Date.parse(e.metadata?.release_date || ""); return isNaN(x) ? null : x; };
+      eps.sort((a, b) => (t(b) ?? 0) - (t(a) ?? 0) || (b.position || 0) - (a.position || 0));
+      det.episodes = eps;
+    } catch (e) { det.err = e.message || String(e); det.setup = !!e.setup; }
+    det.loading = false;
+    if (this._stack.includes(det)) this._renderBody();
+  }
+  _maConn() {
+    if (this._ma?.ready) return this._ma.ready;
+    const base = this._vizBase(); if (!base) return Promise.reject(new Error("Music Assistant address unknown"));
+    const ma = this._ma = { pend: new Map(), id: 0 };
+    ma.ready = new Promise((ok, bad) => {
+      const ws = ma.ws = new WebSocket(`${base.replace(/^http/, "ws")}/ws`);
+      let authed = false;
+      const fail = (err) => { if (this._ma === ma) this._ma = null; ma.pend.forEach((p) => p.bad(err)); ma.pend.clear(); if (!authed) bad(err); };
+      ws.onmessage = (ev) => {
+        let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
+        if (m.server_id && !m.message_id) { ws.send(JSON.stringify({ command: "auth", args: { token: this._vizToken() }, message_id: "auth" })); return; }
+        if (m.message_id === "auth") { if (m.error_code) { fail(new Error(m.details || "Music Assistant rejected the token")); ws.close(); } else { authed = true; ok(ma); } return; }
+        const p = ma.pend.get(String(m.message_id)); if (!p) return;
+        if (m.error_code) { ma.pend.delete(String(m.message_id)); p.bad(new Error(m.details || `Music Assistant error ${m.error_code}`)); return; }
+        if (m.partial) { p.acc.push(...(m.result || [])); return; }
+        ma.pend.delete(String(m.message_id));
+        p.ok(Array.isArray(m.result) && p.acc.length ? p.acc.concat(m.result) : p.acc.length ? p.acc : m.result);
+      };
+      ws.onerror = () => fail(new Error("Couldn't reach Music Assistant"));
+      ws.onclose = () => fail(new Error("Connection to Music Assistant closed"));
+      setTimeout(() => { if (!authed) { fail(new Error("Music Assistant didn't answer")); try { ws.close(); } catch (_) {} } }, 10000);
+    });
+    return ma.ready;
+  }
+  async _maCall(command, args) {
+    const ma = await this._maConn(), id = String(++ma.id);
+    return new Promise((ok, bad) => {
+      ma.pend.set(id, { ok, bad, acc: [] });
+      ma.ws.send(JSON.stringify({ command, args, message_id: id }));
+      setTimeout(() => { if (ma.pend.delete(id)) bad(new Error("Music Assistant took too long")); }, 30000);
+    });
+  }
 
   /* ---------- sheets ---------- */
   _renderSheet() {
@@ -2989,6 +3062,11 @@ class WpMedia extends WpBase {
     }
     if ((el = g("[data-more]"))) { e.stopPropagation(); const it = this._item(el.dataset.src, +el.dataset.more); const det = this._stack[this._stack.length - 1]; this._sheet = { more: it, ctx: el.dataset.src === "tracks" && det ? det : null }; this._renderSheet(); return; }
     if ((el = g("[data-open]"))) { const it = this._item(el.dataset.src, +el.dataset.open); if (it) { this._scrollMem = this.shadowRoot.getElementById("body").scrollTop; this._open({ ...it, sub: it.media_type === "album" ? wpmuArtists(it) : "" }); } return; }
+    if ((el = g("[data-ep]"))) {
+      const ep = this._item("episodes", +el.dataset.ep); if (!ep) return;
+      el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 500);
+      this._play(ep.uri, {}); return;
+    }
     if ((el = g("[data-play]"))) {
       const src = el.dataset.src, i = +el.dataset.play, it = this._item(src, i); if (!it) return;
       const det = this._stack[this._stack.length - 1];
@@ -3011,6 +3089,7 @@ class WpMedia extends WpBase {
         case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
         case "lyseek": { const t = +el.dataset.t; if (isFinite(t)) this._mp("media_seek", { seek_position: Math.max(0, Math.floor(t)) }); break; }
         case "full": this._setFull(!this._full); break;
+        case "playlatest": { const det = this._stack[this._stack.length - 1]; if (det) this._play(det.uri, { start_item: "latest" }); break; }
         case "queue": this._qmOpen(); break;
         case "qauto": this._qmAuto(); break;
         case "qhist": this._qm.hist = !this._qm.hist; this._qmLoad(); break;
@@ -3038,6 +3117,9 @@ const WPMU_CSS = `
   .qlogo { width: 25px; height: 15px; background: currentColor; -webkit-mask: var(--ql) center / contain no-repeat; mask: var(--ql) center / contain no-repeat; }
   .qual b { font-size: 13px; font-weight: 700; letter-spacing: .01em; } .qual small { font-size: 12px; font-weight: 600; color: var(--wp-muted); }
   .qual { display: none; }                                                 /* full screen only: it crowds the title in the normal view */
+  .row.ep .rt { gap: 1px; } .row.ep.played .rt b { color: var(--wp-muted); }
+  .epbar { display:block; height: 3px; border-radius: 2px; background: var(--wp-track); margin-top: 5px; max-width: 220px; overflow:hidden; } .epbar i { display:block; height: 100%; background: var(--wp-accent); }
+  .eptick { --mdc-icon-size: 20px; color: var(--wp-good, #16a34a); flex: none; margin-right: 6px; }
   .wrap.full .qual { display: inline-flex; align-self: flex-start; }
   .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
