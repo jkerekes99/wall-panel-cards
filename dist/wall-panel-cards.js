@@ -156,7 +156,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.20.1";
+const WP_VERSION = "0.20.2";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2347,7 +2347,7 @@ class WpMedia extends WpBase {
           <div class="prog" id="prog"><div class="bar" data-act="seek"><i id="fill"></i></div><div class="times"><span id="tpos">–:––</span><span id="tdur">–:––</span></div></div>
           <div class="ctl" id="ctl"></div>
           <div class="foot"><div class="vol">${icon("lu:volume-1")}<input type="range" min="0" max="100" step="1" id="vol"><b id="volv"></b></div>
-            <button class="pill spd" data-act="speed" id="spdbtn" aria-label="Playback speed" hidden></button>
+            <div class="spdw" hidden><button class="pill spd" data-act="speed" id="spdbtn" aria-label="Playback speed" aria-haspopup="menu" aria-expanded="false" hidden></button><div class="spdmenu" id="spdmenu" role="menu" hidden></div></div>
             <button class="pill" data-act="lyrics" id="lybtn">${icon("lu:mic-vocal")}Lyrics</button></div>
           <div class="next" id="next" data-act="queue" role="button" aria-label="Open the queue"></div>
         </section>
@@ -2392,15 +2392,28 @@ class WpMedia extends WpBase {
   _renderSpeed() {
     const b = this.shadowRoot.getElementById("spdbtn"); if (!b) return;
     const s = this._st(), show = wpmuActive(s) && wpmuIsEpisode(s) && (!!this._vizToken() || this._apiReady());
-    b.hidden = !show; if (!show) return;
+    b.hidden = !show; b.parentElement.hidden = !show; if (!show) { this._spdMenu(false); return; }
     const v = this._spdFor(s), txt = `${+v.toFixed(2)}×`;
     if (b._t !== txt) { b._t = txt; b.innerHTML = `${icon("mdi:speedometer")}<span>${txt}</span>`; }
     b.classList.toggle("on", v !== 1);
+    if (this._spdOpen) this._spdMenu(true);
   }
-  async _cycleSpeed() {
-    const s = this._st(); if (!wpmuIsEpisode(s)) return;
+  /* Speed menu: a small list that pops up from the speed button. */
+  _spdMenu(open) {
+    const m = this.shadowRoot.getElementById("spdmenu"), b = this.shadowRoot.getElementById("spdbtn"); if (!m || !b) return;
+    this._spdOpen = !!open; m.hidden = !open; b.setAttribute("aria-expanded", String(!!open)); b.classList.toggle("open", !!open);
+    if (!open) return;
+    const cur = this._spdFor(this._st()), sig = String(cur);
+    if (m._sig !== sig) {
+      m._sig = sig;
+      m.innerHTML = `<div class="smh">Playback speed</div>` + WPMU_SPEEDS.map((v) => { const on = Math.abs(v - cur) < 0.01;
+        return `<button class="smi ${on ? "on" : ""}" role="menuitemradio" aria-checked="${on}" data-act="setspeed" data-v="${v}"><span>${v === 1 ? "1× · Normal" : `${v}×`}</span>${on ? icon("lu:check", "tick") : ""}</button>`; }).join("");
+    }
+  }
+  async _setSpeed(next) {
+    const s = this._st(); if (!wpmuIsEpisode(s) || !(next > 0)) return;
     const qid = s.attributes.active_queue, cur = this._spdFor(s);
-    const next = WPMU_SPEEDS[(WPMU_SPEEDS.findIndex((x) => Math.abs(x - cur) < 0.01) + 1) % WPMU_SPEEDS.length];
+    if (Math.abs(next - cur) < 0.01) return;
     const prev = this._spd; this._spd = { ...(prev || {}), qid, v: next }; this._renderSpeed();      // show it straight away
     try {
       if (this._vizToken()) await this._maCall("player_queues/set_playback_speed", { queue_id: qid, speed: next });
@@ -3098,6 +3111,7 @@ class WpMedia extends WpBase {
   _click(e) {
     const g = (sel) => e.target.closest(sel);
     let el;
+    if (this._spdOpen && !g(".spdw")) { this._spdMenu(false); return; }   // a tap outside the speed menu just closes it
     if ((el = g("[data-prof]"))) { const p = this._profiles().find((x) => x.name === el.dataset.prof); if (p && p !== this._profile()) this._setProfile(p); return; }
     if ((el = g("[data-tab]"))) {
       this._tab = el.dataset.tab; this._stack = []; this._search = null;
@@ -3153,7 +3167,8 @@ class WpMedia extends WpBase {
         case "seek": { const d = num(s?.attributes.media_duration); if (!d || !wpmuActive(s)) break; const b = el.getBoundingClientRect(); this._mp("media_seek", { seek_position: Math.round(Math.max(0, Math.min(1, (e.clientX - b.left) / b.width)) * d) }); break; }
         case "lyseek": { const t = +el.dataset.t; if (isFinite(t)) this._mp("media_seek", { seek_position: Math.max(0, Math.floor(t)) }); break; }
         case "full": this._setFull(!this._full); break;
-        case "speed": this._cycleSpeed(); break;
+        case "speed": this._spdMenu(!this._spdOpen); break;
+        case "setspeed": this._spdMenu(false); this._setSpeed(+el.dataset.v); break;
         case "playlatest": { const det = this._stack[this._stack.length - 1]; if (det) this._play(det.uri, { start_item: "latest" }); break; }
         case "queue": this._qmOpen(); break;
         case "qauto": this._qmAuto(); break;
@@ -3187,6 +3202,17 @@ const WPMU_CSS = `
   .eptick { --mdc-icon-size: 20px; color: var(--wp-good, #16a34a); flex: none; margin-right: 6px; }
   .pill[hidden] { display: none; }
   .pill.spd span { font-variant-numeric: tabular-nums; min-width: 3.2ch; text-align: left; }
+  .spdw { position: relative; display: flex; } .spdw[hidden] { display: none; }
+  .pill.spd.open:not(.on) { border-color: var(--wp-border-hi); color: var(--wp-accent); }
+  .spdmenu { position: absolute; z-index: 15; bottom: calc(100% + 10px); right: 0; min-width: 190px; padding: 6px; border-radius: 20px;
+    background: var(--wp-card); border: 1px solid var(--wp-border); box-shadow: 0 18px 44px rgba(0,0,0,.4); animation: wpmuspd .16s cubic-bezier(.2,.9,.3,1.2); transform-origin: 100% 100%; }
+  :host(:not([dark])) .spdmenu { background: #fff; }
+  .spdmenu[hidden] { display: none; }
+  @keyframes wpmuspd { from { opacity: 0; transform: translateY(6px) scale(.96); } to { opacity: 1; transform: none; } }
+  .smh { padding: 8px 12px 6px; font-size: 12px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; color: var(--wp-muted); }
+  .smi { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 14px; border-radius: 14px; border: 0; background: none; color: var(--wp-text); font: inherit; font-weight: 700; font-size: 17px; text-align: left; font-variant-numeric: tabular-nums; }
+  .smi:active { background: var(--wp-card-2); } .smi.on { color: var(--wp-accent); background: color-mix(in srgb, var(--wp-accent) 12%, transparent); }
+  .smi .tick { --mdc-icon-size: 20px; }
   .wrap.full .qual { display: inline-flex; align-self: flex-start; }
   .paused { font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--wp-accent); margin-top: 4px; }
   .nph { display:flex; justify-content:space-between; align-items:center; gap: 10px; }
