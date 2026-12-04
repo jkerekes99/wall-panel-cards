@@ -873,13 +873,13 @@ class WpMedia extends WpBase {
     if (this._stack.includes(det)) this._renderBody();
   }
   _maConn() {
-    if (this._ma?.ready) return this._ma.ready;
+    if (this._maws?.ready) return this._maws.ready;
     const base = this._vizBase(); if (!base) return Promise.reject(new Error("Music Assistant address unknown"));
-    const ma = this._ma = { pend: new Map(), id: 0 };
+    const ma = this._maws = { pend: new Map(), id: 0 };
     ma.ready = new Promise((ok, bad) => {
       const ws = ma.ws = new WebSocket(`${base.replace(/^http/, "ws")}/ws`);
       let authed = false;
-      const fail = (err) => { if (this._ma === ma) this._ma = null; ma.pend.forEach((p) => p.bad(err)); ma.pend.clear(); if (!authed) bad(err); };
+      const fail = (err) => { if (this._maws === ma) this._maws = null; ma.pend.forEach((p) => p.bad(err)); ma.pend.clear(); if (!authed) bad(err); };
       ws.onmessage = (ev) => {
         let m; try { m = JSON.parse(ev.data); } catch (_) { return; }
         if (m.server_id && !m.message_id) { ws.send(JSON.stringify({ command: "auth", args: { token: this._vizToken() }, message_id: "auth" })); return; }
