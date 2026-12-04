@@ -156,7 +156,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.19.0";
+const WP_VERSION = "0.20.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -2218,6 +2218,7 @@ const WPMU_TABS = [
   { id: "albums", name: "Albums", icon: "lu:disc-3" },
   { id: "artists", name: "Artists", icon: "lu:users-round" },
   { id: "podcasts", name: "Podcasts", icon: "lu:podcast" },
+  { id: "radio", name: "Radio", icon: "lu:radio" },
   { id: "recent", name: "Recent", icon: "lu:history" },
 ];
 const WPMU_LIB = {
@@ -2226,6 +2227,7 @@ const WPMU_LIB = {
   albums: { media_type: "album", order_by: "timestamp_added_desc" },
   artists: { media_type: "artist", order_by: "name", album_artists_only: false },
   podcasts: { media_type: "podcast", order_by: "name" },
+  radio: { media_type: "radio", order_by: "name" },
   recent: { media_type: "track", order_by: "last_played_desc" },
 };
 const WPMU_PAGE = 60;
@@ -2889,9 +2891,11 @@ class WpMedia extends WpBase {
   /* ---------- library rendering ---------- */
   _tile(it, i, src) {
     const img = it.image || it.thumbnail;
-    const sub = it.media_type === "album" ? wpmuArtists(it) : it.media_type === "artist" ? "Artist" : it.media_type === "playlist" ? "Playlist" : it.media_type === "podcast" ? "Podcast" : wpmuArtists(it);
-    return `<button class="tile ${it.media_type === "artist" ? "round" : ""}" data-open="${i}" data-src="${src}">
-      <span class="cov">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${icon(it.media_type === "artist" ? "lu:user-round" : it.media_type === "album" ? "lu:disc-3" : it.media_type === "podcast" ? "lu:podcast" : "lu:list-music")}</span>
+    const radio = it.media_type === "radio";
+    const sub = it.media_type === "album" ? wpmuArtists(it) : it.media_type === "artist" ? "Artist" : it.media_type === "playlist" ? "Playlist" : it.media_type === "podcast" ? "Podcast" : radio ? "Radio station" : wpmuArtists(it);
+    // a radio station has nothing to open: tapping its tile plays it
+    return `<button class="tile ${it.media_type === "artist" ? "round" : ""} ${radio ? "radio" : ""}" ${radio ? `data-station="${i}"` : `data-open="${i}"`} data-src="${src}">
+      <span class="cov">${img ? `<img src="${$esc(img)}" alt="" loading="lazy" onerror="this.remove()">` : ""}${icon(it.media_type === "artist" ? "lu:user-round" : it.media_type === "album" ? "lu:disc-3" : it.media_type === "podcast" ? "lu:podcast" : radio ? "lu:radio" : "lu:list-music")}</span>
       <b>${$esc(it.name || "Untitled")}</b><small>${$esc(sub)}</small></button>`;
   }
   _row(t, i, src, n) {
@@ -3095,6 +3099,11 @@ class WpMedia extends WpBase {
       return;
     }
     if ((el = g("[data-more]"))) { e.stopPropagation(); const it = this._item(el.dataset.src, +el.dataset.more); const det = this._stack[this._stack.length - 1]; this._sheet = { more: it, ctx: el.dataset.src === "tracks" && det ? det : null }; this._renderSheet(); return; }
+    if ((el = g("[data-station]"))) {
+      const it = this._item(el.dataset.src, +el.dataset.station); if (!it) return;
+      el.classList.add("hit"); setTimeout(() => el.classList.remove("hit"), 500);
+      this._play(it.uri, {}); this._toast(`Tuning in to ${it.name}…`); return;
+    }
     if ((el = g("[data-open]"))) { const it = this._item(el.dataset.src, +el.dataset.open); if (it) { this._scrollMem = this.shadowRoot.getElementById("body").scrollTop; this._open({ ...it, sub: it.media_type === "album" ? wpmuArtists(it) : "" }); } return; }
     if ((el = g("[data-ep]"))) {
       const ep = this._item("episodes", +el.dataset.ep); if (!ep) return;
@@ -3238,11 +3247,13 @@ const WPMU_CSS = `
   .search:focus-within { border-color: var(--wp-border-hi); } .search svg.lu { --mdc-icon-size: 21px; flex: none; }
   .search input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font: inherit; font-size: 17px; color: var(--wp-text); } .search input::-webkit-search-cancel-button { display:none; }
   .clr { all: unset; cursor:pointer; width: 36px; height: 36px; border-radius: 50%; display:grid; place-items:center; } .search:not(:focus-within) input:placeholder-shown ~ .clr { visibility: hidden; }
-  .ltabs { display:flex; gap: 8px; padding: 0 16px 12px; overflow-x: auto; scrollbar-width: none; flex: none; } .ltabs::-webkit-scrollbar { display:none; }
-  .lt { display:flex; align-items:center; gap: 7px; padding: 10px 16px; border-radius: 999px; border: 1px solid var(--wp-border); background: var(--wp-card-2); font-weight: 700; font-size: 15px; white-space: nowrap; color: var(--wp-muted); }
+  .ltabs { display:flex; gap: 6px; padding: 0 16px 12px; overflow-x: auto; scrollbar-width: none; flex: none; } .ltabs::-webkit-scrollbar { display:none; }
+  .lt { display:flex; align-items:center; gap: 6px; padding: 10px 13px; border-radius: 999px; border: 1px solid var(--wp-border); background: var(--wp-card-2); font-weight: 700; font-size: 15px; white-space: nowrap; color: var(--wp-muted); }
   .lt svg.lu { --mdc-icon-size: 18px; } .lt.on { color: var(--wp-accent); border-color: var(--wp-border-hi); background: color-mix(in srgb, var(--wp-accent) 12%, var(--wp-card-2)); }
   .body { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 16px 18px; overscroll-behavior: contain; }
   .grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 14px; }
+  .tile.radio .cov { background: #fff; } .tile.radio .cov img { object-fit: contain; padding: 12%; box-sizing: border-box; }   /* station logos */
+  .tile.hit .cov { outline: 3px solid var(--wp-accent); outline-offset: 2px; }
   .tile { all: unset; cursor:pointer; display:flex; flex-direction:column; gap: 4px; min-width: 0; }
   .cov { position: relative; aspect-ratio: 1; border-radius: 14px; overflow:hidden; background: var(--wp-card-2); border: 1px solid var(--wp-border); display:grid; place-items:center; }
   .cov img { position:absolute; inset:0; width:100%; height:100%; object-fit: cover; z-index: 1; } .cov svg.lu { --mdc-icon-size: 40px; color: var(--wp-faint); }
