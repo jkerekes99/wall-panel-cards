@@ -14,6 +14,8 @@ function wpmuPos(s, speed = 1) {
 }
 // Podcast episodes can play faster or slower (Music Assistant allows 0.5–3×); these are the steps the button cycles.
 const WPMU_SPEEDS = [1, 1.25, 1.5, 2, 3];
+// Spoken or live content (podcast episodes, audiobooks, radio) has no lyrics, so the Lyrics button hides for it.
+const wpmuNoLyrics = (s) => /:\/\/(podcast_episode|audiobook|chapter|radio)\//.test(s?.attributes?.media_content_id || "");
 const wpmuIsEpisode = (s) => /:\/\/podcast_episode\//.test(s?.attributes?.media_content_id || "");
 const wpmuTime = (t) => { if (t == null || !isFinite(t)) return "–:––"; t = Math.max(0, Math.round(t)); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), s = t % 60; return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(s).padStart(2, "0")}`; };
 // The id part of a media uri ("spotify--abc://track/<id>" → "<id>"): Music Assistant matches start_item on it, and it is
@@ -396,14 +398,14 @@ class WpMedia extends WpBase {
   _updateNp() {
     if (!this._built) return;
     const s = this._st(), a = s?.attributes || {};
-    const active = wpmuActive(s);
+    const active = wpmuActive(s), lyOK = !wpmuNoLyrics(s), showLy = !!this._showLyrics && lyOK;
     if (this._busy && this._busyDone(s)) { this._busy = null; clearTimeout(this._busyT); }
     // Some speakers (AirPlay groups) stop instead of pausing: the queue keeps its place, so show that track and resume it.
     const rk = `${this._sel}|${s?.state}`;
     if (!active && s && wpmuIsMa(s) && this._rqKey !== rk) { this._rqKey = rk; this._rq = null; this._loadQueue(); }
     if (active) this._rqKey = null;
     const rq = !active && this._rq?.ent === this._sel ? this._rq : null;
-    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, this._showLyrics, this._full, this.hasAttribute("dark"), !!this._busy, this._qualK, rq?.item?.queue_item_id].join("|");
+    const sig = [this._sel, s?.state, a.media_title, a.media_artist, a.media_album_name, wpmuArt(s), a.shuffle, a.repeat, a.volume_level, a.is_volume_muted, a.media_duration, showLy, this._full, this.hasAttribute("dark"), !!this._busy, this._qualK, rq?.item?.queue_item_id].join("|");
     const curP = this._players().find((p) => p.entity === this._sel) || { entity: this._sel };
     this._set("spkname", $esc(this._pname(curP))); this._set("spkico", icon(this._picon(curP)));
     this._set("fsbtn", this._full ? `${icon("lu:minimize-2")}<span>Library</span>` : icon("lu:maximize-2"));
@@ -423,14 +425,14 @@ class WpMedia extends WpBase {
       this._set("meta", `<b class="tt">Nothing playing</b><span class="ta">${s ? `${$esc(this._pname({ entity: this._sel }))} is ${s.state === "off" ? "off" : "idle"}` : "Speaker unavailable"}. Pick something from the library.</span>`);
     } else {
       // lyrics take the artwork's place, except full screen, where they sit beside it (#lyrbox)
-      const side = this._showLyrics && this._full;
-      if (this._showLyrics) { if (trackChanged || !this._ly || this._ly.key !== this._lyKey(s)) this._loadLyrics(s); else this._renderLyrics(); }
-      if (!this._showLyrics || side) this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onload="this.parentNode.style.setProperty('--ar',Math.min(5,Math.max(.2,this.naturalWidth/this.naturalHeight||1)))" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
+      const side = showLy && this._full;
+      if (showLy) { if (trackChanged || !this._ly || this._ly.key !== this._lyKey(s)) this._loadLyrics(s); else this._renderLyrics(); }
+      if (!showLy || side) this._set("stage", `<div class="art"><img src="${$esc(art)}" alt="" onload="this.parentNode.style.setProperty('--ar',Math.min(5,Math.max(.2,this.naturalWidth/this.naturalHeight||1)))" onerror="this.parentNode.classList.add('empty');this.remove()">${!art ? icon("lu:music") : ""}</div>`);
       this._set("meta", `<b class="tt">${$esc(a.media_title)}</b><span class="ta">${$esc(a.media_artist || "")}${a.media_album_name ? ` · ${$esc(a.media_album_name)}` : ""}</span>${this._qualHtml(a)}`);
     }
     if (trackChanged) { this._trackKey = `${a.media_title}|${a.media_artist}`; if (active) this._loadNext(); if (this._sheet === "queue") this._qmLoad(); }
     if (!active) this._set("next", rq ? this._nextHtml(rq.q) : "");
-    const lyOn = !!this._showLyrics && active;
+    const lyOn = showLy && active;
     this.shadowRoot.getElementById("wrap").classList.toggle("lyon", lyOn);
     if (!(lyOn && this._full)) this._set("lyrbox", "");
     const playing = s?.state === "playing", busy = !!this._busy;
@@ -441,7 +443,7 @@ class WpMedia extends WpBase {
       <button class="cb main ${busy ? "busy" : ""}" data-act="playpause" aria-label="${busy ? "Loading" : playing ? "Pause" : "Play"}">${icon(playing ? "lu:pause" : "lu:play")}</button>
       <button class="cb" data-act="next" aria-label="Next">${icon("lu:skip-forward")}</button>
       <button class="cb ${rep !== "off" ? "on" : ""}" data-act="repeat" aria-label="Repeat">${icon(rep === "one" ? "lu:repeat-1" : "lu:repeat")}</button>`);
-    this.shadowRoot.getElementById("lybtn").classList.toggle("on", !!this._showLyrics);
+    const lyb = this.shadowRoot.getElementById("lybtn"); lyb.classList.toggle("on", showLy); lyb.hidden = !lyOK;
     this._renderSpeed();
     this.shadowRoot.getElementById("np").classList.toggle("idle", !active && !mi);
     this._vizSync();
@@ -456,7 +458,7 @@ class WpMedia extends WpBase {
     const f = this.shadowRoot.getElementById("fill");
     if (f) f.style.width = dur && pos != null ? `${(pos / dur) * 100}%` : "0%";
     this._set("tpos", wpmuTime(pos)); this._set("tdur", wpmuTime(dur));
-    if (this._showLyrics && this._ly?.data?.synced) this._hiLyric(pos);
+    if (this._showLyrics && !wpmuNoLyrics(s) && this._ly?.data?.synced) this._hiLyric(pos);
   }
   async _getQueue(ent) {
     const r = await this._hass.callService("music_assistant", "get_queue", {}, { entity_id: ent }, false, true);
@@ -701,6 +703,7 @@ class WpMedia extends WpBase {
   /* ---------- library data ---------- */
   _ck(tab) { return `${this._profile().username}|${tab}`; }
   async _loadLib(more = false) {
+    if (this._tab === "liked" && !more) { this._openLiked(); return; }
     const tab = this._tab, ck = this._ck(tab);
     let c = this._cache.get(ck);
     if (c && !more && Date.now() - c.at < 10 * 60000) { this._renderBody(); return; }
@@ -725,8 +728,26 @@ class WpMedia extends WpBase {
     tag.loading = false;
     if (this._search === tag) this._renderBody();
   }
-  async _open(item) {
-    const det = { uri: item.uri, title: item.name, sub: item.sub || "", image: item.image, type: item.media_type, loading: true };
+  /* Liked Songs is the profile's Spotify "Liked Songs" playlist (MA names it "Liked Songs <account name>"), opened as the
+   * tab's own page. Its songs then play through the playlist with start_item, like any playlist. (Listing library
+   * tracks instead included tracks MA has marked unavailable, which can't be played.) */
+  async _openLiked() {
+    const prof = this._profile()?.name, ck = `liked|${prof}`;
+    this._stack = []; this._renderBody();
+    let pl = this._likedPl?.[ck];
+    try {
+      if (!pl) {
+        const r = await this._ma("get_library", { media_type: "playlist", search: "Liked Songs", limit: 10, ...this._user() });
+        pl = (r?.items || []).find((x) => /^liked songs/i.test(x.name || "")) || null;
+        (this._likedPl ||= {})[ck] = pl;
+      }
+    } catch (e) { pl = null; this._likedErr = e.message || String(e); }
+    if (this._tab !== "liked" || this._profile()?.name !== prof) return;
+    if (!pl) { this._stack = [{ type: "playlist", title: "Liked Songs", sub: "", root: true, loading: false, err: this._likedErr || "No Liked Songs playlist found for this profile", children: [] }]; this._renderBody(); return; }
+    this._open({ ...pl, name: "Liked Songs", sub: this._profile()?.name || "" }, true);
+  }
+  async _open(item, root = false) {
+    const det = { uri: item.uri, title: item.name, sub: item.sub || "", image: item.image, type: item.media_type, loading: true, root };
     this._stack.push(det); this._renderBody();
     const body = this.shadowRoot.getElementById("body"); if (body) body.scrollTop = 0;
     if (item.media_type === "podcast") { this._openPodcast(det, item); return; }
@@ -767,7 +788,7 @@ class WpMedia extends WpBase {
       const eps = det.episodes || [];
       this._view = { episodes: eps };
       html = `<div class="det">
-        <div class="dh"><button class="back" data-act="back">${icon("lu:chevron-left")}</button>
+        <div class="dh">${det.root ? "" : `<button class="back" data-act="back">${icon("lu:chevron-left")}</button>`}
           <span class="dcov">${det.image ? `<img src="${$esc(det.image)}" alt="">` : icon("lu:podcast")}</span>
           <div class="dt"><small>Podcast</small><h3>${$esc(det.title || "Untitled")}</h3><span>${eps.length ? `${eps.length} episode${eps.length === 1 ? "" : "s"}` : ""}</span>
             <div class="dact"><button class="btn acc" data-act="playlatest">${icon("lu:play")}Play latest</button></div></div></div>
@@ -779,7 +800,7 @@ class WpMedia extends WpBase {
       const tracks = kids.filter((k) => !k.can_expand && k.can_play), folders = kids.filter((k) => k.can_expand);
       this._view = { tracks: tracks.map((k) => ({ ...k, uri: k.media_content_id })), folders: folders.map((k) => ({ uri: k.media_content_id, name: k.title, image: k.thumbnail, media_type: k.media_class === "album" ? "album" : k.media_class === "artist" ? "artist" : k.media_class === "playlist" ? "playlist" : k.media_content_type })) };
       html = `<div class="det">
-        <div class="dh"><button class="back" data-act="back">${icon("lu:chevron-left")}</button>
+        <div class="dh">${det.root ? "" : `<button class="back" data-act="back">${icon("lu:chevron-left")}</button>`}
           <span class="dcov ${det.type === "artist" ? "round" : ""}">${det.image ? `<img src="${$esc(det.image)}" alt="">` : icon("lu:list-music")}</span>
           <div class="dt"><small>${$esc(det.type === "playlist" ? "Playlist" : det.type === "album" ? "Album" : det.type === "artist" ? "Artist" : "")}</small><h3>${$esc(det.title || "Untitled")}</h3><span>${$esc(det.sub)}${tracks.length ? `${det.sub ? " · " : ""}${tracks.length} song${tracks.length === 1 ? "" : "s"}` : ""}</span>
             <div class="dact"><button class="btn acc" data-act="playall">${icon("lu:play")}Play</button><button class="btn" data-act="shuffleall">${icon("lu:shuffle")}Shuffle</button>${det.type !== "playlist" ? `<button class="btn" data-act="radioall">${icon("lu:radio")}Radio</button>` : ""}</div></div></div>
