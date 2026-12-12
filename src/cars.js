@@ -133,8 +133,17 @@ class WpEv extends WpBase {
       this._sig = null; this._render();
       clearTimeout(this._tempT);
       this._tempT = setTimeout(async () => { const v = this._tempPending; try { await this._call("climate", "set_temperature", { entity_id: car.climate, temperature: v }); } catch (_) {} setTimeout(() => { this._tempPending = null; this._sig = null; this._render(); }, 4000); }, 900);
-    } else if (act === "clon") this._call("climate", "turn_on", { entity_id: car.climate });
-    else if (act === "cloff") this._call("climate", "turn_off", { entity_id: car.climate });
+    } else if (act === "clon" || act === "cloff") {
+      // Use turn_on/turn_off only when the entity advertises them (TURN_ON 128, TURN_OFF 256); the Tesla custom
+      // integration doesn't, so HA rejects turn_on — set the HVAC mode instead (heat_cool = start climate).
+      const cl = h.states[car.climate]; if (!cl) return;
+      const f = +cl.attributes.supported_features || 0, modes = cl.attributes.hvac_modes || [];
+      if (act === "clon") {
+        if (f & 128) this._call("climate", "turn_on", { entity_id: car.climate });
+        else { const m = modes.includes("heat_cool") ? "heat_cool" : modes.find((x) => x !== "off"); if (m) this._call("climate", "set_hvac_mode", { entity_id: car.climate, hvac_mode: m }); }
+      } else if (f & 256) this._call("climate", "turn_off", { entity_id: car.climate });
+      else this._call("climate", "set_hvac_mode", { entity_id: car.climate, hvac_mode: "off" });
+    }
     else if (act === "limit") this._call("number", "set_value", { entity_id: ev.price_limit, value: +a.dataset.v });
     else if (act === "soc") this._call("number", "set_value", { entity_id: ev.limit_set, value: +a.dataset.v });
   }
