@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.20.3";
+const WP_VERSION = "0.20.4";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -251,6 +251,25 @@ class WpPage extends HTMLElement {
       const lo = Math.min(...d.map((x) => x.templow ?? x.temperature)), hi = Math.max(...d.map((x) => x.temperature));
       const rain = (p) => (p ? `<span class="rp">${icon("mdi:water")}${Math.round(p)}%</span>` : `<span class="rp none"></span>`);
       const anim = (this._wxAnim || 0) > Date.now() ? " anim" : "";
+      // optional BoM sensors (weather_sensors: summary, uv_index, uv_category, uv_start, uv_end,
+      // rain_min, rain_max, rain_since_9am, observed_max, observed_min, gust)
+      const S = this._config.weather_sensors || {};
+      const sv = (k) => { const v = S[k] && h.states[S[k]]?.state; return v == null || v === "unknown" || v === "unavailable" || v === "" ? null : v; };
+      const sn = (k) => num(sv(k));
+      const hm = (iso) => { const t = new Date(iso); return isNaN(t) ? null : t.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s/g, "").toLowerCase(); };
+      const r1 = (v) => String(Math.round(v * 10) / 10);
+      const summary = sv("summary");
+      const rMin = sn("rain_min"), rMax = sn("rain_max");
+      const rainMm = rMax ? (rMin != null && rMin !== rMax ? `${r1(rMin)}–${r1(rMax)} mm` : `${r1(rMax)} mm`) : "";
+      const uvI = sn("uv_index"), uvC = sv("uv_category"), uvS = sv("uv_start"), uvE = sv("uv_end");
+      const uvWin = uvS && uvE && new Date(uvE) > Date.now() && hm(uvS) && hm(uvE) ? ` · ${hm(uvS)}–${hm(uvE)}` : "";
+      const gust = sn("gust");
+      const oMax = sn("observed_max"), oMin = sn("observed_min"), r9 = sn("rain_since_9am");
+      const obs = [oMax != null ? `max ${r1(oMax)}°` : "", oMin != null ? `min ${r1(oMin)}°` : ""].filter(Boolean).join(" · ");
+      const sub = summary || obs || r9 != null
+        ? `<div class="wxsub">${summary ? `<span class="sum">${icon("mdi:text-box-outline")}<b>Today</b>${$esc(summary)}</span>` : ""}
+            ${obs ? `<span>${icon("mdi:thermometer")}Observed ${obs}</span>` : ""}
+            ${r9 != null ? `<span>${icon("mdi:water")}${r1(r9)} mm since 9am</span>` : ""}</div>` : "";
       html = `<div class="ov${anim}" data-close="1"></div>
         <section class="dlg wxd${anim}" role="dialog">
           <header class="wxh">${icon(ic, "wxbig")}
@@ -258,11 +277,13 @@ class WpPage extends HTMLElement {
             <div class="wxmeta">
               ${today ? `<span>${icon("mdi:arrow-up")}${r0(today.temperature)}°  ${icon("mdi:arrow-down")}${r0(today.templow)}°</span>` : ""}
               ${a.humidity != null ? `<span>${icon("mdi:water-percent")}${Math.round(a.humidity)}% humidity</span>` : ""}
-              ${a.wind_speed != null ? `<span>${icon("mdi:weather-windy")}${Math.round(a.wind_speed)} ${$esc(a.wind_speed_unit || "km/h")}${a.wind_bearing != null ? ` ${$esc(String(a.wind_bearing))}` : ""}</span>` : ""}
-              ${today?.precipitation_probability ? `<span>${icon("mdi:umbrella-outline")}${Math.round(today.precipitation_probability)}% chance of rain</span>` : ""}
+              ${a.wind_speed != null ? `<span>${icon("mdi:weather-windy")}${Math.round(a.wind_speed)} ${$esc(a.wind_speed_unit || "km/h")}${a.wind_bearing != null ? ` ${$esc(String(a.wind_bearing))}` : ""}${gust ? `, gusts ${Math.round(gust)}` : ""}</span>` : ""}
+              ${today?.precipitation_probability ? `<span>${icon("mdi:umbrella-outline")}${Math.round(today.precipitation_probability)}% chance of rain${rainMm ? ` · ${rainMm}` : ""}</span>` : ""}
+              ${uvI != null || uvC ? `<span>${icon("mdi:weather-sunny-alert")}UV ${uvI != null ? Math.round(uvI) : ""}${uvC ? ` ${$esc(uvC)}` : ""}${uvWin}</span>` : ""}
             </div>
             ${this._config.radar ? `<button class="rbtn" data-radar="1">${icon("mdi:radar")}Rain radar</button>` : ""}
             <button class="x" data-close="1" aria-label="Close">${icon("mdi:close")}</button></header>
+          ${sub}
           ${hr.length ? `<div class="hrs">${hr.map((x) => `<div class="hc"><small>${hh(x.datetime)}</small>${icon((COND[x.condition] || ["mdi:weather-partly-cloudy"])[0])}<b>${r0(x.temperature)}°</b>${x.precipitation_probability ? `<em>${Math.round(x.precipitation_probability)}%</em>` : "<em></em>"}</div>`).join("")}</div>` : ""}
           <div class="days">${d.length ? d.slice(0, 7).map((x, i) => {
             const l = x.templow ?? x.temperature, span = Math.max(1, hi - lo);
@@ -452,6 +473,9 @@ const WP_PAGE_CSS = `
   .wxnow { display:flex; flex-direction:column; flex: none; } .wxnow b { font-size: 52px; font-weight: 800; line-height: 1; } .wxnow b i { font-style: normal; font-size: 24px; color: var(--wp-muted); margin-left: 2px; } .wxnow span { font-size: 18px; font-weight: 700; margin-top: 4px; }
   .wxh .wxmeta { flex: 1; display:flex; flex-wrap: wrap; gap: 8px 18px; color: var(--wp-muted); font-size: 16px; font-weight: 600; }
   .wxmeta span { display:flex; align-items:center; gap: 5px; white-space: nowrap; } .wxmeta ha-icon { --mdc-icon-size: 19px; color: var(--wp-accent); }
+  .wxsub { display:flex; flex-wrap: wrap; align-items:center; gap: 8px 18px; padding: 14px 20px 0 24px; color: var(--wp-muted); font-size: 15px; font-weight: 600; }
+  .wxsub span { display:flex; align-items:center; gap: 5px; } .wxsub ha-icon { --mdc-icon-size: 18px; color: var(--wp-accent); flex: none; }
+  .wxsub .sum { flex: 1 1 100%; color: var(--wp-text); font-size: 16px; } .wxsub .sum b { font-weight: 800; }
   .hrs { display:flex; gap: 6px; overflow-x: auto; padding: 14px 16px; border-bottom: 1px solid var(--wp-border); scrollbar-width: none; }
   .hc { flex: none; width: 62px; display:flex; flex-direction:column; align-items:center; gap: 4px; padding: 8px 0; border-radius: 14px; background: var(--wp-card-2); }
   .hc small { font-size: 13px; color: var(--wp-muted); font-weight: 700; } .hc ha-icon { --mdc-icon-size: 26px; color: #fbbf24; } .hc b { font-size: 18px; } .hc em { font-style: normal; font-size: 12px; font-weight: 700; color: #38bdf8; min-height: 15px; }

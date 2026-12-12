@@ -175,6 +175,7 @@ const WPM_PAGE_CSS = `
   .wxbig { --mdc-icon-size: 46px; } .wxnow b { font-size: 40px; } .wxnow b i { font-size: 18px; } .wxnow span { font-size: 15px; }
   .wxh .wxmeta { order: 5; flex-basis: 100%; font-size: 14px; gap: 6px 14px; } .wxmeta ha-icon { --mdc-icon-size: 17px; }
   .rbtn { height: 40px; padding: 0 12px; font-size: 14px; margin-left: auto; border-radius: 12px; } .rbtn ha-icon { --mdc-icon-size: 20px; }
+  .wxsub { padding: 12px 14px 0 18px; font-size: 13px; gap: 6px 14px; } .wxsub .sum { font-size: 14px; align-items: flex-start; } .wxsub ha-icon { --mdc-icon-size: 16px; }
   .hrs { padding: 12px 14px; } .hc { width: 52px; border-radius: 12px; } .hc small { font-size: 12px; } .hc ha-icon { --mdc-icon-size: 22px; } .hc b { font-size: 16px; }
   .days { padding: 4px 16px 8px; overflow-y: auto; }
   .dr { grid-template-columns: 50px 26px 42px 30px 1fr 30px; gap: 8px; padding: 8px 0; font-size: 16px; } .di { --mdc-icon-size: 24px; } .rp { font-size: 12.5px; }
