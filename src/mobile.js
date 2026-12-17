@@ -172,7 +172,7 @@ const WPM_PAGE_CSS = `
   .sec h5 { font-size: 12px; margin: 12px 6px 2px; }
   .empty { font-size: 16px; padding: 28px 10px; }
   .wxh { flex-wrap: wrap; gap: 10px 12px; padding: 18px 14px 14px 18px; }
-  .wxbig { --mdc-icon-size: 46px; } .wxnow b { font-size: 40px; } .wxnow b i { font-size: 18px; } .wxnow span { font-size: 15px; }
+  .wxbig { --mdc-icon-size: 46px; } .wxnow b { font-size: 40px; } .wxnow b i { font-size: 18px; } .wxnow span { font-size: 15px; } .wxnow .fl { font-size: 13px; } .wxmeta .pill { padding: 1px 8px 1px 7px; }
   .wxh .wxmeta { order: 5; flex-basis: 100%; font-size: 14px; gap: 6px 14px; } .wxmeta ha-icon { --mdc-icon-size: 17px; }
   .rbtn { height: 40px; padding: 0 12px; font-size: 14px; margin-left: auto; border-radius: 12px; } .rbtn ha-icon { --mdc-icon-size: 20px; }
   .wxsub { padding: 12px 14px 0 18px; font-size: 13px; gap: 6px 14px; } .wxsub .sum { font-size: 14px; align-items: flex-start; } .wxsub ha-icon { --mdc-icon-size: 16px; }
