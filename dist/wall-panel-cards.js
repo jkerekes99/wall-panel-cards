@@ -156,7 +156,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.20.6";
+const WP_VERSION = "0.20.7";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -418,7 +418,6 @@ class WpPage extends HTMLElement {
       const rMin = sn("rain_min"), rMax = sn("rain_max");
       const rainMm = rMax ? (rMin != null && rMin !== rMax ? `${r1(rMin)}–${r1(rMax)} mm` : `${r1(rMax)} mm`) : "";
       const uvI = sn("uv_index"), uvC = sv("uv_category"), uvS = sv("uv_start"), uvE = sv("uv_end");
-      const uvWin = uvS && uvE && new Date(uvE) > Date.now() && hm(uvS) && hm(uvE) ? ` · ${hm(uvS)}–${hm(uvE)}` : "";
       const gust = sn("gust");
       // feels like, air quality (EPA AQI + its health-advice label) and UV now from the hourly forecast
       const feels = sn("feels_like");
@@ -427,8 +426,15 @@ class WpPage extends HTMLElement {
         : /extreme|hazard/i.test(aqL || "") ? "#b91c1c" : /very poor/i.test(aqL || "") ? "#ef4444" : /poor/i.test(aqL || "") ? "#f97316" : /fair|moderate/i.test(aqL || "") ? "#eab308" : "#22c55e";
       const hNow = (F.hourly || []).find((x) => { const t = new Date(x.datetime).getTime(); return t <= Date.now() && Date.now() < t + 3600e3; });
       const uvNow = hNow && hNow.uv_index != null ? Math.round(hNow.uv_index) : null;
-      const uvRef = uvNow ?? (uvI != null ? Math.round(uvI) : null);
-      const uvCol = uvRef == null ? "var(--wp-accent)" : uvRef <= 2 ? "#22c55e" : uvRef <= 5 ? "#eab308" : uvRef <= 7 ? "#f97316" : "#ef4444";
+      const uvColOf = (n) => (n == null ? "var(--wp-accent)" : n <= 2 ? "#22c55e" : n <= 5 ? "#eab308" : n <= 7 ? "#f97316" : "#ef4444");
+      const uvCatOf = (n) => (n <= 2 ? "Low" : n <= 5 ? "Moderate" : n <= 7 ? "High" : n <= 10 ? "Very High" : "Extreme");
+      const uvMax = uvI != null ? Math.round(uvI) : null;
+      const lvl = (ic, name, col, txt) => `<span class="lvl" style="--lc:${col}">${icon(ic)}${name}<b class="pill">${txt}</b></span>`;
+      const levels = [
+        uvNow != null ? lvl("mdi:weather-sunny-alert", "UV now", uvColOf(uvNow), `${uvNow} - ${uvCatOf(uvNow)}`) : "",
+        uvMax != null || uvC ? lvl("mdi:weather-sunny-alert", "UV max", uvColOf(uvMax), `${uvMax ?? ""}${uvMax != null && uvC ? " - " : ""}${uvC ? $esc(uvC) : ""}`) : "",
+        aqi != null || aqL ? lvl("mdi:air-filter", "Air quality", aqC, `${aqi != null ? Math.round(aqi) : ""}${aqi != null && aqL ? " - " : ""}${aqL ? $esc(aqL) : ""}`) : "",
+      ].join("");
       const oMax = sn("observed_max"), oMin = sn("observed_min"), r9 = sn("rain_since_9am");
       const obs = [oMax != null ? `max ${r1(oMax)}°` : "", oMin != null ? `min ${r1(oMin)}°` : ""].filter(Boolean).join(" · ");
       const sub = summary || obs || r9 != null
@@ -444,11 +450,10 @@ class WpPage extends HTMLElement {
               ${a.humidity != null ? `<span>${icon("mdi:water-percent")}${Math.round(a.humidity)}% humidity</span>` : ""}
               ${a.wind_speed != null ? `<span>${icon("mdi:weather-windy")}${Math.round(a.wind_speed)} ${$esc(a.wind_speed_unit || "km/h")}${a.wind_bearing != null ? ` ${$esc(String(a.wind_bearing))}` : ""}${gust ? `, gusts ${Math.round(gust)}` : ""}</span>` : ""}
               ${today?.precipitation_probability ? `<span>${icon("mdi:umbrella-outline")}${Math.round(today.precipitation_probability)}% chance of rain${rainMm ? ` · ${rainMm}` : ""}</span>` : ""}
-              ${uvNow != null || uvI != null || uvC ? `<span class="lvl" style="--lc:${uvCol}">${icon("mdi:weather-sunny-alert")}${uvNow != null ? `<b class="pill">UV now ${uvNow}</b>max ${uvI != null ? Math.round(uvI) : ""}` : `<b class="pill">UV ${uvI != null ? Math.round(uvI) : ""}</b>`}${uvC ? ` ${$esc(uvC)}` : ""}${uvWin}</span>` : ""}
-              ${aqi != null || aqL ? `<span class="lvl" style="--lc:${aqC}">${icon("mdi:air-filter")}Air quality <b class="pill">${aqi != null ? Math.round(aqi) : ""}${aqi != null && aqL ? " - " : ""}${aqL ? $esc(aqL) : ""}</b></span>` : ""}
             </div>
-            ${this._config.radar ? `<button class="rbtn" data-radar="1">${icon("mdi:radar")}Rain radar</button>` : ""}
-            <button class="x" data-close="1" aria-label="Close">${icon("mdi:close")}</button></header>
+            <div class="wxr"><div class="wxbtns">${this._config.radar ? `<button class="rbtn" data-radar="1">${icon("mdi:radar")}Rain radar</button>` : ""}
+              <button class="x" data-close="1" aria-label="Close">${icon("mdi:close")}</button></div>
+              ${levels ? `<div class="wxlv">${levels}</div>` : ""}</div></header>
           ${sub}
           ${hr.length ? `<div class="hrs">${hr.map((x) => `<div class="hc"><small>${hh(x.datetime)}</small>${icon((COND[x.condition] || ["mdi:weather-partly-cloudy"])[0])}<b>${r0(x.temperature)}°</b>${x.precipitation_probability ? `<em>${Math.round(x.precipitation_probability)}%</em>` : "<em></em>"}</div>`).join("")}</div>` : ""}
           <div class="days">${d.length ? d.slice(0, 7).map((x, i) => {
@@ -640,9 +645,15 @@ const WP_PAGE_CSS = `
   .wxh .wxmeta { flex: 1; display:flex; flex-wrap: wrap; gap: 8px 18px; color: var(--wp-muted); font-size: 16px; font-weight: 600; }
   .wxmeta span { display:flex; align-items:center; gap: 5px; white-space: nowrap; } .wxmeta ha-icon { --mdc-icon-size: 19px; color: var(--wp-accent); }
   .wxnow .fl { font-size: 15px; font-weight: 600; color: var(--wp-muted); margin-top: 2px; }
-  .wxh .wxmeta { min-width: 0; } .wxmeta span.lvl { white-space: normal; flex-wrap: wrap; } .wxmeta .lvl ha-icon { color: var(--lc); }
-  .wxmeta .pill { display:inline-flex; align-items:center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 999px; font-weight: 800; color: var(--wp-text); background: color-mix(in srgb, var(--lc) 22%, transparent); }
-  .wxmeta .pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--lc); flex: none; }
+  .wxh { align-items: flex-start; } .wxbig, .wxnow { align-self: center; }
+  .wxh .wxmeta { min-width: 0; flex-direction: column; align-self: center; gap: 8px; }
+  .wxh > .wxnow, .wxh > .wxr { flex: none; } .wxh > .wxmeta { flex: 1; margin-left: 18px; }
+  .wxr { display:flex; flex-direction: column; gap: 12px; }
+  .wxbtns { display:flex; align-items:center; justify-content: flex-end; gap: 12px; }
+  .wxlv { display:flex; flex-direction: column; gap: 8px; color: var(--wp-muted); font-size: 16px; font-weight: 600; }
+  .lvl { display:flex; align-items:center; gap: 6px; white-space: nowrap; } .lvl ha-icon { --mdc-icon-size: 19px; color: var(--lc); }
+  .lvl .pill { display:inline-flex; align-items:center; gap: 6px; padding: 2px 10px 2px 8px; border-radius: 999px; font-weight: 800; color: var(--wp-text); background: color-mix(in srgb, var(--lc) 22%, transparent); }
+  .lvl .pill::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--lc); flex: none; }
   .wxsub { display:flex; flex-wrap: wrap; align-items:center; gap: 8px 18px; padding: 14px 20px 0 24px; color: var(--wp-muted); font-size: 15px; font-weight: 600; }
   .wxsub span { display:flex; align-items:center; gap: 5px; } .wxsub ha-icon { --mdc-icon-size: 18px; color: var(--wp-accent); flex: none; }
   .wxsub .sum { flex: 1 1 100%; color: var(--wp-text); font-size: 16px; } .wxsub .sum b { font-weight: 800; }
@@ -4713,9 +4724,10 @@ const WPM_PAGE_CSS = `
   .sec h5 { font-size: 12px; margin: 12px 6px 2px; }
   .empty { font-size: 16px; padding: 28px 10px; }
   .wxh { flex-wrap: wrap; gap: 10px 12px; padding: 18px 14px 14px 18px; }
-  .wxbig { --mdc-icon-size: 46px; } .wxnow b { font-size: 40px; } .wxnow b i { font-size: 18px; } .wxnow span { font-size: 15px; } .wxnow .fl { font-size: 13px; } .wxmeta .pill { padding: 1px 8px 1px 7px; }
-  .wxh .wxmeta { order: 5; flex-basis: 100%; font-size: 14px; gap: 6px 14px; } .wxmeta ha-icon { --mdc-icon-size: 17px; }
-  .rbtn { height: 40px; padding: 0 12px; font-size: 14px; margin-left: auto; border-radius: 12px; } .rbtn ha-icon { --mdc-icon-size: 20px; }
+  .wxbig { --mdc-icon-size: 46px; } .wxnow b { font-size: 40px; } .wxnow b i { font-size: 18px; } .wxnow span { font-size: 15px; } .wxnow .fl { font-size: 13px; } .lvl .pill { padding: 1px 8px 1px 7px; }
+  .wxh > .wxmeta { margin-left: 0; } .wxh .wxmeta { order: 5; flex-basis: 100%; flex-direction: row; font-size: 14px; gap: 6px 14px; }
+  .wxr { display: contents; } .wxbtns { margin-left: auto; gap: 8px; } .wxlv { order: 6; flex-basis: 100%; flex-direction: row; flex-wrap: wrap; font-size: 14px; gap: 6px 14px; } .lvl ha-icon { --mdc-icon-size: 17px; } .wxmeta ha-icon { --mdc-icon-size: 17px; }
+  .rbtn { height: 40px; padding: 0 12px; font-size: 14px; border-radius: 12px; } .rbtn ha-icon { --mdc-icon-size: 20px; }
   .wxsub { padding: 12px 14px 0 18px; font-size: 13px; gap: 6px 14px; } .wxsub .sum { font-size: 14px; align-items: flex-start; } .wxsub ha-icon { --mdc-icon-size: 16px; }
   .hrs { padding: 12px 14px; } .hc { width: 52px; border-radius: 12px; } .hc small { font-size: 12px; } .hc ha-icon { --mdc-icon-size: 22px; } .hc b { font-size: 16px; }
   .days { padding: 4px 16px 8px; overflow-y: auto; }
