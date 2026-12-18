@@ -156,7 +156,7 @@ const WP_MA_ICONS = {
 
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.20.8";
+const WP_VERSION = "0.20.9";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -638,7 +638,7 @@ const WP_PAGE_CSS = `
   .lit { flex: 1; min-width: 0; } .lit b { display:block; font-size: 19px; } .lit small { display:block; color: var(--wp-muted); font-size: 15px; margin-top: 2px; }
   .sec h5 { display:flex; align-items:center; gap: 8px; margin: 14px 10px 4px; font-size: 14px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--wp-muted); }
   .sec:first-child h5 { margin-top: 6px; } .sec h5 span { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--wp-card-2); letter-spacing: 0; }
-  .wxd { width: min(860px, 94vw); }
+  .wxd { width: min(1040px, 94vw); }
   .wxh { gap: 18px; padding: 20px 20px 18px 24px; }
   .wxbig { --mdc-icon-size: 64px; color: #fbbf24; flex: none; }
   .wxnow { display:flex; flex-direction:column; flex: none; } .wxnow b { font-size: 52px; font-weight: 800; line-height: 1; } .wxnow b i { font-style: normal; font-size: 24px; color: var(--wp-muted); margin-left: 2px; } .wxnow span { font-size: 18px; font-weight: 700; margin-top: 4px; }
@@ -648,7 +648,8 @@ const WP_PAGE_CSS = `
   .wxh { align-items: flex-start; } .wxbig, .wxnow { align-self: center; }
   .wxh .wxmeta { min-width: 0; flex-direction: column; align-self: center; gap: 8px; }
   .wxh > .wxnow, .wxh > .wxr { flex: none; } .wxh > .wxmeta { flex: 1; margin-left: 18px; }
-  .wxr { display:flex; flex-direction: column; gap: 12px; }
+  .wxr { display:flex; flex-direction: row-reverse; align-items: center; gap: 32px; align-self: stretch; }
+  .wxr > .wxbtns { align-self: flex-start; }
   .wxbtns { display:flex; align-items:center; justify-content: flex-end; gap: 12px; }
   .wxlv { display:flex; flex-direction: column; gap: 8px; color: var(--wp-muted); font-size: 16px; font-weight: 600; }
   .lvl { display:flex; align-items:center; gap: 6px; white-space: nowrap; } .lvl ha-icon { --mdc-icon-size: 19px; color: var(--lc); }
