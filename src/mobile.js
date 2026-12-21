@@ -75,6 +75,7 @@ class WpmPage extends WpPage {
       if (e.target.closest("[data-close]")) { this._wxOpen = false; this._wxView = null; this._radarCard = null; this._wxUnsub(); this._renderWx(); }
       else if (e.target.closest("[data-radar]")) { this._wxView = "radar"; this._wxAnim = 0; this._renderWx(); }
       else if (e.target.closest("[data-forecast]")) { this._wxView = null; this._radarCard = null; this._renderWx(); }
+      else if (e.target.closest("[data-wxm]")) { this._wxMode = e.target.closest("[data-wxm]").dataset.wxm; try { localStorage.setItem("wall-panel-wx-mode", this._wxMode); } catch (err) {} this._wxAnim = 0; this._renderWx(); }
     });
     this._markActive();
     this._updateClock();
@@ -179,7 +180,9 @@ const WPM_PAGE_CSS = `
   .wxsub { padding: 12px 14px 0 18px; font-size: 13px; gap: 6px 14px; } .wxsub .sum { font-size: 14px; align-items: flex-start; } .wxsub ha-icon { --mdc-icon-size: 16px; }
   .hrs { padding: 12px 14px; } .hc { width: 52px; border-radius: 12px; } .hc small { font-size: 12px; } .hc ha-icon { --mdc-icon-size: 22px; } .hc b { font-size: 16px; }
   .days { padding: 4px 16px 8px; overflow-y: auto; }
-  .dr { grid-template-columns: 50px 26px 42px 30px 1fr 30px; gap: 8px; padding: 8px 0; font-size: 16px; } .di { --mdc-icon-size: 24px; } .rp { font-size: 12.5px; }
+  .pill2 { min-width: 112px; height: 34px; font-size: 16px; padding: 0 12px; } .pill2.rain { min-width: 70px; }
+  .wxseg { margin: 2px 16px 4px; } .wxseg button { height: 36px; line-height: 36px; font-size: 15px; }
+  .dr { grid-template-columns: 50px 26px 1fr; gap: 8px; padding: 8px 0; font-size: 16px; } .di { --mdc-icon-size: 24px; } .rp { font-size: 12.5px; }
   .wxh.rh { flex-wrap: nowrap; } .back { height: 40px; font-size: 15px; } .rt b { font-size: 18px; } .rt small { font-size: 12px; }
 `;
 customElements.define("wpm-page", WpmPage);

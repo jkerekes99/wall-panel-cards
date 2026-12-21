@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.20.9";
+const WP_VERSION = "0.21.0";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -184,6 +184,7 @@ class WpPage extends HTMLElement {
       if (e.target.closest("[data-close]")) { this._wxOpen = false; this._wxView = null; this._radarCard = null; this._wxUnsub(); this._renderWx(); }
       else if (e.target.closest("[data-radar]")) { this._wxView = "radar"; this._wxAnim = 0; this._renderWx(); }
       else if (e.target.closest("[data-forecast]")) { this._wxView = null; this._radarCard = null; this._renderWx(); }
+      else if (e.target.closest("[data-wxm]")) { this._wxMode = e.target.closest("[data-wxm]").dataset.wxm; try { localStorage.setItem("wall-panel-wx-mode", this._wxMode); } catch (err) {} this._wxAnim = 0; this._renderWx(); }
     });
     this._markActive();
     const tabs = root.querySelector(".tabs");
@@ -248,8 +249,11 @@ class WpPage extends HTMLElement {
       const r0 = (v) => (v == null ? "–" : Math.round(v));
       const hh = (iso) => new Date(iso).toLocaleTimeString([], { hour: "numeric" }).replace(/\s/g, "").toLowerCase();
       const dn = (iso, i) => (i === 0 ? "Today" : new Date(iso).toLocaleDateString([], { weekday: "short" }));
-      const lo = Math.min(...d.map((x) => x.templow ?? x.temperature)), hi = Math.max(...d.map((x) => x.temperature));
-      const rain = (p) => (p ? `<span class="rp">${icon("mdi:water")}${Math.round(p)}%</span>` : `<span class="rp none"></span>`);
+      // forecast list: Temp = pill from the left edge to the day's high (scaled to the week's hottest), low and high inside;
+      // Rain = pill sized by chance of rain. Mode is remembered on this device.
+      const weekHi = Math.max(1, ...d.slice(0, 7).map((x) => x.temperature ?? 0));
+      if (!this._wxMode) { try { this._wxMode = localStorage.getItem("wall-panel-wx-mode") || "temp"; } catch (e) { this._wxMode = "temp"; } }
+      const wxMode = this._wxMode;
       const anim = (this._wxAnim || 0) > Date.now() ? " anim" : "";
       // optional BoM sensors (weather_sensors: summary, uv_index, uv_category, uv_start, uv_end,
       // rain_min, rain_max, rain_since_9am, observed_max, observed_min, gust)
@@ -301,10 +305,15 @@ class WpPage extends HTMLElement {
           ${sub}
           ${hr.length ? `<div class="hrs">${hr.map((x) => `<div class="hc"><small>${hh(x.datetime)}</small>${icon((COND[x.condition] || ["mdi:weather-partly-cloudy"])[0])}<b>${r0(x.temperature)}°</b>${x.precipitation_probability ? `<em>${Math.round(x.precipitation_probability)}%</em>` : "<em></em>"}</div>`).join("")}</div>` : ""}
           <div class="days">${d.length ? d.slice(0, 7).map((x, i) => {
-            const l = x.templow ?? x.temperature, span = Math.max(1, hi - lo);
-            return `<div class="dr"><span class="dn">${dn(x.datetime, i)}</span>${icon((COND[x.condition] || ["mdi:weather-partly-cloudy"])[0], "di")}${rain(x.precipitation_probability)}
-              <span class="tl">${r0(x.templow)}°</span><span class="rng"><i style="left:${((l - lo) / span) * 100}%;right:${((hi - x.temperature) / span) * 100}%"></i></span><span class="th">${r0(x.temperature)}°</span></div>`;
+            const head = `<div class="dr"><span class="dn">${dn(x.datetime, i)}</span>${icon((COND[x.condition] || ["mdi:weather-partly-cloudy"])[0], "di")}`;
+            if (wxMode === "rain") {
+              const p = Math.round(x.precipitation_probability || 0);
+              return `${head}<span class="pb"><span class="pill2 rain${p ? "" : " zero"}" style="width:${p}%"><b>${p}%</b></span></span></div>`;
+            }
+            const w = Math.max(0, x.temperature ?? 0) / Math.max(1, weekHi) * 100;
+            return `${head}<span class="pb"><span class="pill2" style="width:${w}%">${x.templow != null ? `<i>${r0(x.templow)}°</i>` : "<i></i>"}<b>${r0(x.temperature)}°</b></span></span></div>`;
           }).join("") : `<div class="empty">Loading forecast…</div>`}</div>
+          ${d.length ? `<div class="wxseg"><button data-wxm="temp" class="${wxMode === "rain" ? "" : "on"}">Temp</button><button data-wxm="rain" class="${wxMode === "rain" ? "on" : ""}">Rain</button></div>` : ""}
           ${a.attribution ? `<footer>${$esc(a.attribution)}</footer>` : ""}
         </section>`;
     }
@@ -507,7 +516,14 @@ const WP_PAGE_CSS = `
   .hc small { font-size: 13px; color: var(--wp-muted); font-weight: 700; } .hc ha-icon { --mdc-icon-size: 26px; color: #fbbf24; } .hc b { font-size: 18px; } .hc em { font-style: normal; font-size: 12px; font-weight: 700; color: #38bdf8; min-height: 15px; }
   .wxd > .wxh, .wxd > .wxsub, .wxd > .hrs, .wxd > footer { flex: none; }
   .days { padding: 6px 18px 10px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
-  .dr { display:grid; grid-template-columns: 70px 34px 64px 40px 1fr 40px; align-items:center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--wp-border); font-size: 18px; } .dr:last-child { border-bottom: 0; }
+  .pb { display:flex; min-width: 0; }
+  .pill2 { box-sizing: border-box; min-width: 150px; max-width: 100%; height: 40px; display:flex; align-items:center; justify-content: space-between; gap: 10px; padding: 0 16px; border-radius: 999px; background: var(--wp-track); font-size: 18px; }
+  .pill2 i { font-style: normal; color: var(--wp-muted); font-weight: 600; } .pill2 b { font-weight: 800; margin-left: auto; }
+  .pill2.rain { min-width: 92px; justify-content: flex-end; background: #4f74d1; } .pill2.rain b { color: #fff; } .pill2.rain.zero { background: var(--wp-track); } .pill2.rain.zero b { color: var(--wp-muted); font-weight: 700; }
+  .wxseg { flex: none; display:flex; gap: 4px; margin: 4px 18px 6px; padding: 4px; border-radius: 999px; border: 1px solid var(--wp-border); background: var(--wp-card); }
+  .wxseg button { all: unset; cursor: pointer; flex: 1; text-align: center; height: 40px; line-height: 40px; border-radius: 999px; font-size: 17px; font-weight: 700; color: var(--wp-muted); }
+  .wxseg button.on { background: var(--wp-track); color: var(--wp-text); }
+  .dr { display:grid; grid-template-columns: 70px 34px 1fr; align-items:center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--wp-border); font-size: 18px; } .dr:last-child { border-bottom: 0; }
   .dn { font-weight: 700; } .di { --mdc-icon-size: 28px; color: #fbbf24; }
   .rp { display:flex; align-items:center; gap: 2px; font-size: 14px; font-weight: 700; color: #38bdf8; } .rp ha-icon { --mdc-icon-size: 16px; }
   .tl { color: var(--wp-muted); text-align: right; font-weight: 600; } .th { font-weight: 800; }
