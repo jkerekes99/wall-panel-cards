@@ -1,6 +1,6 @@
 /* Wall Panel cards for Home Assistant — wp-page (shell + nav) and wp-climate.
  * Joshua's 13.1" Galaxy Tab S10 FE+ wall panel. Local-only, no external deps. */
-const WP_VERSION = "0.21.0";
+const WP_VERSION = "0.21.1";
 
 /* ---------- helpers ---------- */
 const $esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -517,14 +517,14 @@ const WP_PAGE_CSS = `
   .wxd > .wxh, .wxd > .wxsub, .wxd > .hrs, .wxd > footer { flex: none; }
   .days { padding: 6px 18px 10px; overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
   .pb { display:flex; min-width: 0; }
-  .pill2 { box-sizing: border-box; min-width: 150px; max-width: 100%; height: 40px; display:flex; align-items:center; justify-content: space-between; gap: 10px; padding: 0 16px; border-radius: 999px; background: var(--wp-track); font-size: 18px; }
+  .pill2 { box-sizing: border-box; min-width: 140px; max-width: 100%; height: 30px; display:flex; align-items:center; justify-content: space-between; gap: 10px; padding: 0 14px; border-radius: 999px; background: var(--wp-track); font-size: 16px; }
   .pill2 i { font-style: normal; color: var(--wp-muted); font-weight: 600; } .pill2 b { font-weight: 800; margin-left: auto; }
   .pill2.rain { min-width: 92px; justify-content: flex-end; background: #4f74d1; } .pill2.rain b { color: #fff; } .pill2.rain.zero { background: var(--wp-track); } .pill2.rain.zero b { color: var(--wp-muted); font-weight: 700; }
   .wxseg { flex: none; display:flex; gap: 4px; margin: 4px 18px 6px; padding: 4px; border-radius: 999px; border: 1px solid var(--wp-border); background: var(--wp-card); }
-  .wxseg button { all: unset; cursor: pointer; flex: 1; text-align: center; height: 40px; line-height: 40px; border-radius: 999px; font-size: 17px; font-weight: 700; color: var(--wp-muted); }
+  .wxseg button { all: unset; cursor: pointer; flex: 1; text-align: center; height: 36px; line-height: 36px; border-radius: 999px; font-size: 17px; font-weight: 700; color: var(--wp-muted); }
   .wxseg button.on { background: var(--wp-track); color: var(--wp-text); }
-  .dr { display:grid; grid-template-columns: 70px 34px 1fr; align-items:center; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--wp-border); font-size: 18px; } .dr:last-child { border-bottom: 0; }
-  .dn { font-weight: 700; } .di { --mdc-icon-size: 28px; color: #fbbf24; }
+  .dr { display:grid; grid-template-columns: 70px 34px 1fr; align-items:center; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--wp-border); font-size: 17px; } .dr:last-child { border-bottom: 0; }
+  .dn { font-weight: 700; } .di { --mdc-icon-size: 24px; color: #fbbf24; }
   .rp { display:flex; align-items:center; gap: 2px; font-size: 14px; font-weight: 700; color: #38bdf8; } .rp ha-icon { --mdc-icon-size: 16px; }
   .tl { color: var(--wp-muted); text-align: right; font-weight: 600; } .th { font-weight: 800; }
   .rng { position: relative; height: 8px; border-radius: 999px; background: var(--wp-track); } .rng i { position:absolute; top:0; bottom:0; border-radius: 999px; background: linear-gradient(90deg, #38bdf8, #fbbf24 60%, #f97316); }

@@ -180,9 +180,9 @@ const WPM_PAGE_CSS = `
   .wxsub { padding: 12px 14px 0 18px; font-size: 13px; gap: 6px 14px; } .wxsub .sum { font-size: 14px; align-items: flex-start; } .wxsub ha-icon { --mdc-icon-size: 16px; }
   .hrs { padding: 12px 14px; } .hc { width: 52px; border-radius: 12px; } .hc small { font-size: 12px; } .hc ha-icon { --mdc-icon-size: 22px; } .hc b { font-size: 16px; }
   .days { padding: 4px 16px 8px; overflow-y: auto; }
-  .pill2 { min-width: 112px; height: 34px; font-size: 16px; padding: 0 12px; } .pill2.rain { min-width: 70px; }
+  .pill2 { min-width: 108px; height: 28px; font-size: 15px; padding: 0 12px; } .pill2.rain { min-width: 70px; }
   .wxseg { margin: 2px 16px 4px; } .wxseg button { height: 36px; line-height: 36px; font-size: 15px; }
-  .dr { grid-template-columns: 50px 26px 1fr; gap: 8px; padding: 8px 0; font-size: 16px; } .di { --mdc-icon-size: 24px; } .rp { font-size: 12.5px; }
+  .dr { grid-template-columns: 50px 26px 1fr; gap: 8px; padding: 4px 0; font-size: 16px; } .di { --mdc-icon-size: 22px; } .rp { font-size: 12.5px; }
   .wxh.rh { flex-wrap: nowrap; } .back { height: 40px; font-size: 15px; } .rt b { font-size: 18px; } .rt small { font-size: 12px; }
 `;
 customElements.define("wpm-page", WpmPage);
